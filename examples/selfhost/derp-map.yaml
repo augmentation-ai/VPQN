@@ -1,0 +1,25 @@
+# Example relay map: your own relays only (no third-party relays). Put relays in
+# different places and, where it matters to you, different jurisdictions.
+regions:
+  901:
+    regionid: 901
+    regioncode: r1
+    regionname: Relay 1
+    nodes:
+      - name: 901a
+        regionid: 901
+        hostname: relay1.example.net
+        ipv4: "<RELAY1_IPV4>"
+        stunport: 3478
+        derpport: 443
+  902:
+    regionid: 902
+    regioncode: r2
+    regionname: Relay 2
+    nodes:
+      - name: 902a
+        regionid: 902
+        hostname: relay2.example.net
+        ipv4: "<RELAY2_IPV4>"
+        stunport: 3478
+        derpport: 443

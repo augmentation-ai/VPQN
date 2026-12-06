@@ -1,0 +1,142 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/augmentation-ai/vpqn/vpqn"
+)
+
+// TestUnlinkFailedCleanupIsRetryable verifies Finding 10b:
+// if local cleanup fails after remote revocation, link.json stays on disk with
+// revoked=true so retrying unlink finishes local cleanup without failing as
+// "not linked" or failing on a second remote /unlink call.
+func TestUnlinkFailedCleanupIsRetryable(t *testing.T) {
+	var unlinkCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/unlink" {
+			http.NotFound(w, r)
+			return
+		}
+		if unlinkCalls.Add(1) > 1 {
+			http.Error(w, "token already revoked", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "tsnet"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	statePath := filepath.Join(dir, "tsnet", "tailscaled.state")
+	if err := os.WriteFile(statePath, []byte(`{"_machinekey":"eA=="}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeLink(dir, link{Base: srv.URL, DeviceID: "dev-1", Token: "tok-1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	orig := forgetState
+	t.Cleanup(func() { forgetState = orig })
+	forgetState = func(string) error { return errors.New("simulated wipe failure") }
+
+	var out bytes.Buffer
+	if err := runUnlink(dir, &out); err == nil {
+		t.Fatal("first unlink must fail when local cleanup fails")
+	}
+	if unlinkCalls.Load() != 1 {
+		t.Fatalf("want 1 remote /unlink call, got %d", unlinkCalls.Load())
+	}
+	l, err := readLink(dir)
+	if err != nil {
+		t.Fatalf("link.json must stay on disk for retry after failed cleanup: %v", err)
+	}
+	if !l.Revoked {
+		t.Fatal("link.json must record revoked=true after remote revocation")
+	}
+	if _, err := os.Stat(statePath); err != nil {
+		t.Fatalf("state should still be present before retry: %v", err)
+	}
+
+	// Retry once local cleanup can succeed: must not re-call remote /unlink.
+	forgetState = vpqn.ForgetState
+	out.Reset()
+	if err := runUnlink(dir, &out); err != nil {
+		t.Fatalf("retry unlink failed: %v", err)
+	}
+	if unlinkCalls.Load() != 1 {
+		t.Fatalf("retry must not call remote /unlink again; got %d calls", unlinkCalls.Load())
+	}
+	if !strings.Contains(out.String(), "unlinked") {
+		t.Fatalf("unexpected output: %q", out.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "link.json")); !os.IsNotExist(err) {
+		t.Fatalf("link.json must be removed after successful cleanup, err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "tsnet")); !os.IsNotExist(err) {
+		t.Fatalf("tsnet state must be wiped after retry, err=%v", err)
+	}
+	// A subsequent unlink is idempotent: it reports "not linked", makes no
+	// remote call, and succeeds (Finding 10: the no-record path still cleans up).
+	out.Reset()
+	if err := runUnlink(dir, &out); err != nil || !strings.Contains(out.String(), "not linked") {
+		t.Fatalf("want an idempotent not-linked success on an already-unlinked dir, got err=%v out=%q", err, out.String())
+	}
+	if unlinkCalls.Load() != 1 {
+		t.Fatalf("an already-unlinked dir must not call remote /unlink; got %d calls", unlinkCalls.Load())
+	}
+}
+
+// TestUnlinkRejectsRelativeDir ensures a bad destructive path fails before remote revocation.
+func TestUnlinkRejectsRelativeDir(t *testing.T) {
+	var out bytes.Buffer
+	if err := runUnlink("relative/path", &out); err == nil {
+		t.Fatal("runUnlink must reject a relative directory")
+	}
+}
+
+// TestCallFailsOnTruncatedHTTPBody verifies Finding 10c:
+// doCall returns an error when an HTTP 200 response body is truncated mid-transfer.
+func TestCallFailsOnTruncatedHTTPBody(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		buf := make([]byte, 1024)
+		_, _ = c.Read(buf)
+		// Declare 64 bytes of body, send only 10 bytes, then close abruptly.
+		_, _ = fmt.Fprint(c, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 64\r\nConnection: close\r\n\r\n{\"left\": t")
+	}()
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "api.addr"), []byte(ln.Addr().String()+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "api.token"), []byte("tok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := doCall(dir, "POST", "/v1/leave", "", &out); err == nil {
+		t.Fatal("doCall must fail on a truncated HTTP response body")
+	}
+}

@@ -1,0 +1,46 @@
+server_url: http://127.0.0.1:18080
+listen_addr: 127.0.0.1:18080
+metrics_listen_addr: 127.0.0.1:19090
+grpc_listen_addr: 127.0.0.1:15443
+grpc_allow_insecure: false
+noise:
+  private_key_path: @RUN@/hs/noise_private.key
+prefixes:
+  v4: 100.64.0.0/10
+  v6: fd7a:115c:a1e0::/48
+  allocation: sequential
+derp:
+  server:
+    enabled: false
+  urls: []                      # never Tailscale Inc's relays
+  paths:
+    - @RUN@/derp.yaml
+  auto_update_enabled: false
+disable_check_updates: true
+node:
+  expiry: 0
+  ephemeral:
+    inactivity_timeout: 30m
+database:
+  type: sqlite
+  sqlite:
+    path: @RUN@/hs/db.sqlite
+    write_ahead_log: true
+log:
+  level: info
+  format: text
+policy:
+  mode: file
+  path: @LAB@/policy.hujson
+dns:
+  magic_dns: true
+  base_domain: vpqn.lab
+  override_local_dns: false
+  nameservers:
+    global: []
+unix_socket: @RUN@/hs/headscale.sock
+unix_socket_permission: "0700"
+logtail:
+  enabled: false
+taildrop:
+  enabled: true

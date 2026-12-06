@@ -1,0 +1,7 @@
+# build outputs
+/go/vpqn/vpqn
+*.aar
+*.exe
+/dist/
+# lab state
+/lab/run/

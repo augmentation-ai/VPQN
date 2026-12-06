@@ -1,0 +1,41 @@
+// vpqn: groups and sharing rules (headscale policy, HuJSON).
+// Lab users: owner, kid (family), dev (team). In production the users
+// come from the OIDC provider and are written as "<email>".
+{
+  "groups": {
+    "group:owners": ["owner@"],
+    "group:family": ["owner@", "kid@"],
+    "group:team":   ["owner@", "dev@"],
+  },
+  "tagOwners": {
+    "tag:home":    ["group:owners"],   // NAS, printers, home servers
+    "tag:tv":      ["group:owners"],   // TVs and streaming boxes
+    "tag:team":    ["group:owners"],   // team services
+    "tag:app": ["group:owners"],   // app instances that embed vpqn (bots live here)
+    "tag:exit":    ["group:owners"],   // the owner's own exit nodes (home internet for travel)
+  },
+  // Exit nodes the owner tagged are approved without a manual step.
+  "autoApprovers": {"exitNode": ["tag:exit"]},
+  // Every node may cache its network map, so a reboot during a coordinator outage still reconnects.
+  "nodeAttrs": [{"target": ["*"], "attr": ["cache-network-maps"]}],
+  "acls": [
+    // Everyone reaches their own devices.
+    {"action": "accept", "src": ["autogroup:member"], "dst": ["autogroup:self:*"]},
+    // Family reaches home devices and TVs.
+    {"action": "accept", "src": ["group:family"], "dst": ["tag:home:*", "tag:tv:*"]},
+    // Team reaches team services only.
+    {"action": "accept", "src": ["group:team"], "dst": ["tag:team:*"]},
+    // The owner's app instances (bots) reach home, TV and team services and the owner's devices.
+    {"action": "accept", "src": ["tag:app"], "dst": ["tag:home:*", "tag:tv:*", "tag:team:*", "group:owners:*"]},
+    // The owner's devices reach the app instances' PQ port.
+    {"action": "accept", "src": ["group:owners"], "dst": ["tag:app:8443"]},
+    // App instances talk to each other only on the PQ port.
+    {"action": "accept", "src": ["tag:app"], "dst": ["tag:app:8443"]},
+    // The owner's devices and app instances may use the owner's exit nodes (off until picked).
+    // Not autogroup:member: access to autogroup:internet shows every exit node to its holder,
+    // so another account (alice) would see the owner's exit node. Step 0 checks that it cannot.
+    {"action": "accept", "src": ["group:owners", "tag:app"], "dst": ["autogroup:internet:*"]},
+    // TVs and home devices start nothing: no rule has them as src.
+  ],
+  "ssh": [],
+}

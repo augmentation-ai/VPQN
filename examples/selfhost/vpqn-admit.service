@@ -1,0 +1,23 @@
+# Example admission cache next to each relay (loopback only).
+[Unit]
+Description=vpqn relay admission cache
+After=network-online.target
+
+[Service]
+User=derper
+Group=derper
+ExecStart=/usr/local/bin/vpqn-admit -listen 127.0.0.1:18096 \
+  -upstream https://coord.example.com/verify -ttl 168h \
+  -state /var/lib/vpqn-admit/cache.json -secret-file /etc/vpqn-admit/revoke.secret
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/vpqn-admit
+StateDirectory=vpqn-admit
+StateDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target

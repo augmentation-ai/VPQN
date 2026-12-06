@@ -1,0 +1,12 @@
+# Example client unit (Linux, systemd --user). Windows and macOS run the same binary
+# at login. An app that embeds vpqn reads ~/.local/share/vpqn/api.addr + api.token.
+[Unit]
+Description=vpqn client
+
+[Service]
+ExecStart=%h/.local/bin/vpqn up --dir %h/.local/share/vpqn --control https://coord.example.com --hostname %H --pq require
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

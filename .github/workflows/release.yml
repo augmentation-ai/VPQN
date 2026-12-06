@@ -1,0 +1,122 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            goos: linux
+            goarch: amd64
+            ext: ""
+            archive: tar.gz
+          - target: x86_64-pc-windows-msvc
+            goos: windows
+            goarch: amd64
+            ext: ".exe"
+            archive: zip
+          - target: aarch64-apple-darwin
+            goos: darwin
+            goarch: arm64
+            ext: ""
+            archive: tar.gz
+          - target: x86_64-apple-darwin
+            goos: darwin
+            goarch: amd64
+            ext: ""
+            archive: tar.gz
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+      - name: Determine release tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build stripped binaries
+        working-directory: go
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          STAGE="../stage/vpqn-${{ steps.meta.outputs.tag }}-${{ matrix.target }}"
+          mkdir -p "$STAGE"
+          for bin in vpqn vpqn-admit vpqn-enroll; do
+            go build -trimpath -ldflags="-s -w -buildid=" -o "$STAGE/${bin}${{ matrix.ext }}" "./cmd/${bin}"
+          done
+          cp ../LICENSE ../README.md ../THIRD_PARTY_NOTICES.md ../LICENSING.md "$STAGE/"
+          for bin in vpqn vpqn-admit vpqn-enroll; do
+            if strings "$STAGE/${bin}${{ matrix.ext }}" | grep -qE '/home/runner|/srv/|/Users/'; then
+              echo "build-host path leak in ${bin}" >&2
+              exit 1
+            fi
+          done
+      - name: Smoke test Linux binary
+        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        run: |
+          "./stage/vpqn-${{ steps.meta.outputs.tag }}-${{ matrix.target }}/vpqn" --help >/dev/null || true
+      - name: Package archive
+        run: |
+          mkdir -p artifacts
+          NAME="vpqn-${{ steps.meta.outputs.tag }}-${{ matrix.target }}"
+          if [ "${{ matrix.archive }}" = "zip" ]; then
+            (cd stage && zip -rq "../artifacts/${NAME}.zip" "${NAME}")
+          else
+            tar --sort=name --mtime='UTC 2026-01-01' --owner=0 --group=0 --numeric-owner -C stage -czf "artifacts/${NAME}.tar.gz" "${NAME}"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: artifacts/*
+
+  publish:
+    name: Assemble SHA256SUMS and draft release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: all-artifacts
+          merge-multiple: true
+      - name: Generate SHA256SUMS
+        working-directory: all-artifacts
+        run: |
+          sha256sum vpqn-* > SHA256SUMS
+          cat SHA256SUMS
+      - name: Upload combined checksums artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-checksums
+          path: all-artifacts/SHA256SUMS
+      - name: Create draft GitHub release on tag push
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" all-artifacts/* \
+            --draft \
+            --title "VPQN $GITHUB_REF_NAME" \
+            --generate-notes

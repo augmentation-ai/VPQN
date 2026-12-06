@@ -1,0 +1,123 @@
+# VPQN: Virtual Post-Quantum Network
+
+A private, self-hosted device network with post-quantum encryption on every link. You run the coordinator and the
+relays yourself; no third party sees your traffic or your device list. Run it standalone on Linux, Windows, macOS, or
+embed it directly into an Android app.
+
+> **Status (`v0.1.0`):** pre-external-audit, lab-proven release (see `BUILD-LOG.md`). Every bug class found during
+> development and multi-model security review is enforced automatically by `scripts/preship.sh`. Do not rely on `v0.1.0`
+> for life-safety or regulated workloads until an independent external security audit is completed.
+
+## Built Into Connector Apps (Zero User Setup) vs. Developer & Self-Hosted Use
+
+VPQN is designed to disappear inside connector apps so end users never have to think about VPNs or networking:
+
+- **End users (zero setup):** When VPQN is embedded inside a product's connector apps — such as Augmentation AI's
+  Android and PC connector apps using `vpqn.aar` + the `vpqn` sidecar and `linknet.Handler` — **users never download,
+  install, or configure VPQN**. Signing into the connector app automatically enrolls and links their devices on their
+  private post-quantum network, and unlinking removes the node cleanly.
+- **Developers & self-hosters (reference below):** The prebuilt CLI binaries, **[INSTALL.md](INSTALL.md)**, and
+  **[SELFHOST.md](SELFHOST.md)** below are the **Developer Embed & Standalone Self-Host Reference** for engineers
+  embedding VPQN into their own apps or running their own coordinator and relays.
+
+## Why VPQN
+
+- **Your server, your relays.** Stock [headscale](https://github.com/juanfont/headscale) coordination server plus your
+  own `derper` relays guarded by `vpqn-admit` (fail-closed admission cache that stays up through coordinator outages
+  while continuing to refuse strangers and revoked keys). Zero third-party relays.
+- **Post-quantum encryption on every link.**
+  - Live WireGuard post-quantum verification badge (hybrid `ML-KEM-768 + X25519` on current clients).
+  - Post-quantum TLS (`X25519MLKEM768`) between VPQN devices, with classical fallback disabled via `--pq require`.
+- **Stock Tailscale clients join out of the box.** Phones, TVs, and workstations already running the stock Tailscale
+  client can join your VPQN coordinator directly via `tailscale up --login-server=https://coord.example.com`.
+- **Self-healing user-space client (`vpqn`).** Built on `tsnet` (no system VPN driver required): automatic recovery
+  after Wi-Fi/cellular changes, sleep, or stuck paths; multi-region relay failover; cached-map reconnection during
+  coordinator outages; devices/health API; plain-language `vpqn doctor`; tamper-evident event log; optional exit node
+  and SOCKS5 proxy (both off by default); and zero-touch enrolment (`vpqn-enroll`, `linknet.Handler`).
+
+## Documentation Map
+
+| Guide | What it covers |
+|---|---|
+| **[INSTALL.md](INSTALL.md)** | Copy-paste download, SHA-256 verification, install, and quick-start for **Linux**, **Windows PC**, **macOS**, **Android (`.aar`)**, and **stock Tailscale clients** |
+| **[SELFHOST.md](SELFHOST.md)** | Step-by-step self-hosting for your coordinator (`headscale`), fail-closed relays (`derper` + `vpqn-admit`), `vpqn-enroll`, firewall ports, and `vpqn doctor` checks |
+| **[DESIGN.md](DESIGN.md)** | Architecture, threat model, PQ TLS & WireGuard verification, and roadmap |
+| **[BUILD-LOG.md](BUILD-LOG.md)** | Lab proofs, reliability runs, and real-phone test receipts |
+| **[SECURITY.md](SECURITY.md)** | Private vulnerability reporting and security assumptions |
+
+## Platforms
+
+| Platform | Artifact (`v0.1.0`) | Status |
+|---|---|---|
+| **Linux (`x86_64`)** | `vpqn-v0.1.0-x86_64-unknown-linux-gnu.tar.gz` | Tested on `amd64` (`vpqn`, `vpqn-admit`, `vpqn-enroll`); `arm64`/`armv7` cross-build |
+| **Windows PC (`x86_64`)** | `vpqn-v0.1.0-x86_64-pc-windows-msvc.zip` | Stripped `vpqn.exe`, `vpqn-admit.exe`, `vpqn-enroll.exe` (cross-built; see `INSTALL.md`) |
+| **macOS (Apple Silicon & Intel)** | `vpqn-v0.1.0-aarch64-apple-darwin.tar.gz`, `vpqn-v0.1.0-x86_64-apple-darwin.tar.gz` | Stripped universal-CLI targets (cross-built; see `INSTALL.md` quarantine note) |
+| **Android (`arm64-v8a`, `x86_64`)** | `vpqn-v0.1.0.aar` | `gomobile` library built by `android-aar.sh`, tested on real Android hardware |
+| **Stock Tailscale clients** | Standard Tailscale app / CLI | Joins any VPQN coordinator with `--login-server=https://coord.example.com` |
+
+## 60-Second Quick Start (Linux)
+
+Download the prebuilt archive, verify its SHA-256 checksum, and join your coordinator (see **[INSTALL.md](INSTALL.md)**
+for Windows PowerShell, macOS, Android Gradle, and stock Tailscale instructions):
+
+```bash
+mkdir -p vpqn-v0.1.0 && cd vpqn-v0.1.0
+curl -fLO https://github.com/augmentation-ai/vpqn/releases/download/v0.1.0/vpqn-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
+curl -fLO https://github.com/augmentation-ai/vpqn/releases/download/v0.1.0/SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
+tar -xzf vpqn-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
+cd vpqn-v0.1.0-x86_64-unknown-linux-gnu
+
+# Join your coordinator with post-quantum TLS required
+./vpqn up --dir ~/.local/share/vpqn \
+          --control https://coord.example.com \
+          --authkey-file ./join-key.txt \
+          --hostname laptop \
+          --pq require
+
+# Inspect peers, health, diagnostics, and optional exit nodes (off by default)
+./vpqn devices    --dir ~/.local/share/vpqn
+./vpqn health     --dir ~/.local/share/vpqn
+./vpqn doctor     --dir ~/.local/share/vpqn
+./vpqn exit-nodes --dir ~/.local/share/vpqn
+./vpqn exit-node  --dir ~/.local/share/vpqn home-pc   # omit name to turn off
+```
+
+## Build Into Your App
+
+- **Desktop / Server:** run the `vpqn` binary as a local sidecar and talk to its authenticated loopback API (`api.addr`
+  + `api.token` inside `--dir`) or SOCKS5 proxy.
+- **Android:** embed `vpqn-v0.1.0.aar` (`go/mobile`; see **[INSTALL.md](INSTALL.md#android-vpqn-v010aar)**).
+- **Zero-touch enrolment:** mount `linknet.Handler` on your device-link server or run `vpqn-enroll` so users never see
+  or type a pre-auth key; unlinking removes the node cleanly.
+
+The core has zero product coupling (`scripts/preship.sh` enforces the `standalone` gate).
+
+## Tests & Pre-Ship Gate
+
+```bash
+cd go && go vet ./... && go test ./... -count=1    # unit tests
+lab/lab.sh up && lab/e2e.sh                        # rootless lab: coordinator, relay, 3 stock clients
+lab/e2e-step0.sh                                   # device link = network join (fresh lab)
+lab/e2e-step1.sh                                   # relay admission cache through coordinator outage
+lab/e2e-reliability.sh                             # drops, sleep, doze, reboots, relay failover, exit node
+lab/lab.sh down
+```
+
+Before every publish or AAR handoff, run `scripts/preship.sh --root` (or `<last released commit>`) with a bound AAR from
+`./android-aar.sh` (`PRESHIP: PASS`, exit `0`).
+
+## License & Ecosystem
+
+VPQN is free software under the **GNU Affero General Public License v3.0** (`LICENSE`). If you run a modified VPQN as a
+network service, the AGPL asks you to offer your users the source of your version.
+
+**Commercial licensing:** if the AGPL does not fit your product, Augmentation AI offers VPQN under a commercial license
+as well. See `LICENSING.md`.
+
+Third-party code retains its own licenses (`THIRD_PARTY_NOTICES.md`). `headscale` and the Tailscale clients are
+BSD-3-Clause and are installed separately. Contributions are welcome under the Contributor License Agreement
+(`CONTRIBUTING.md`, `CLA.md`). Security issues: `SECURITY.md`.
+
+VPQN is built and maintained by [Augmentation AI](https://augmentationai.com) (see also our companion open-source
+local-first memory engine, **augmem**, published in the same GitHub organization).

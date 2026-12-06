@@ -1,0 +1,60 @@
+# Example coordination server config (headscale) for a self-hosted vpqn.
+# Replace coord.example.com and the <ANGLE> values. A reverse proxy (e.g. Caddy)
+# terminates TLS with hybrid post-quantum key exchange and proxies to listen_addr.
+server_url: https://coord.example.com
+listen_addr: 127.0.0.1:8085
+metrics_listen_addr: 127.0.0.1:9095
+grpc_listen_addr: 127.0.0.1:50444
+grpc_allow_insecure: false
+trusted_proxies: ["127.0.0.1/32"]
+noise:
+  private_key_path: /var/lib/headscale/noise_private.key
+prefixes:
+  v4: 100.64.0.0/10
+  v6: fd7a:115c:a1e0::/48
+  allocation: random            # random addresses leak less about join order
+derp:
+  server:
+    enabled: false              # run relays on other machines than the coordinator (see derper.service)
+  urls: []                      # never Tailscale Inc's relays
+  paths:
+    - /etc/headscale/derp-map.yaml
+  auto_update_enabled: true
+  update_frequency: 1h
+disable_check_updates: true
+node:
+  expiry: 180d                  # devices re-sign in twice a year; doctor warns 3 days before
+  ephemeral:
+    inactivity_timeout: 30m
+database:
+  type: sqlite
+  sqlite:
+    path: /var/lib/headscale/db.sqlite
+    write_ahead_log: true
+log:
+  level: info
+  format: json
+policy:
+  mode: database                # groups and sharing rules edited from the app; file seed: policy.hujson
+dns:
+  magic_dns: true
+  base_domain: devices.example.net   # must differ from server_url's domain
+  override_local_dns: false
+  nameservers:
+    global: []
+unix_socket: /var/run/headscale/headscale.sock
+unix_socket_permission: "0770"
+logtail:
+  enabled: false
+taildrop:
+  enabled: true
+oidc:                           # optional: sign in with any OpenID Connect provider (remove this block for key-only enrolment)
+  only_start_if_oidc_is_available: true
+  issuer: "<OIDC_ISSUER_URL>"
+  client_id: "<OIDC_CLIENT_ID>"
+  client_secret_path: /etc/headscale/oidc_client_secret   # 0600; never put the secret in this file
+  scope: ["openid", "profile", "email"]
+  email_verified_required: true
+  pkce:
+    enabled: true
+    method: S256

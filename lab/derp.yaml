@@ -1,0 +1,29 @@
+# Our own relays only. Lab: two TLS derpers (regions 900 and 901) on loopback with a self-signed cert (DERP frames
+# carry WireGuard ciphertext either way). Production: see deploy/derp-map.yaml.
+regions:
+  900:
+    regionid: 900
+    regioncode: vpqn-lab
+    regionname: vpqn lab relay
+    nodes:
+      - name: 900a
+        regionid: 900
+        hostname: 127.0.0.1
+        ipv4: 127.0.0.1
+        stunport: 13478
+        stunonly: false
+        derpport: 13340
+        insecurefortests: true
+  901:
+    regionid: 901
+    regioncode: vpqn-lab-2
+    regionname: vpqn lab relay 2
+    nodes:
+      - name: 901a
+        regionid: 901
+        hostname: 127.0.0.1
+        ipv4: 127.0.0.1
+        stunport: 13479
+        stunonly: false
+        derpport: 13342
+        insecurefortests: true

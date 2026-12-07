@@ -1,8 +1,18 @@
 # VPQN: Virtual Post-Quantum Network
 
+[![CI](https://github.com/augmentation-ai/vpqn/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/augmentation-ai/vpqn/actions/workflows/ci.yml)
+[![Release: v0.1.0](https://img.shields.io/badge/release-v0.1.0-2ea043.svg)](https://github.com/augmentation-ai/vpqn/releases/tag/v0.1.0)
+[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
+[![Go](https://img.shields.io/badge/go-1.27.4-00add8.svg)](go/go.mod)
+[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Android-1f6feb.svg)](https://github.com/augmentation-ai/vpqn/releases/tag/v0.1.0)
+
 A private, self-hosted device network with post-quantum encryption on every link. You run the coordinator and the
 relays yourself; no third party sees your traffic or your device list. Run it standalone on Linux, Windows, macOS, or
 embed it directly into an Android app.
+
+> **Companion open-source project:** Pair VPQN with [**augmem**](../../augmem) — our single-binary local-first Rust
+> long-term memory engine for AI agents, published by [Augmentation AI](https://augmentationai.com) in the same
+> GitHub organization.
 
 > **Status (`v0.1.0`):** pre-external-audit, lab-proven release (see `BUILD-LOG.md`). Every bug class found during
 > development and multi-model security review is enforced automatically by `scripts/preship.sh`. Do not rely on `v0.1.0`

@@ -111,12 +111,17 @@ jobs:
         with:
           name: release-checksums
           path: all-artifacts/SHA256SUMS
-      - name: Create draft GitHub release on tag push
+      - name: Create draft GitHub release on tag push (idempotent)
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "$GITHUB_REF_NAME" all-artifacts/* \
-            --draft \
-            --title "VPQN $GITHUB_REF_NAME" \
-            --generate-notes
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists; skipping duplicate draft creation (verified artifacts uploaded to workflow run)."
+          else
+            gh release create "$GITHUB_REF_NAME" all-artifacts/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --draft \
+              --title "VPQN $GITHUB_REF_NAME" \
+              --generate-notes
+          fi

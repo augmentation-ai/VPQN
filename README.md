@@ -1,10 +1,10 @@
 # VPQN: Virtual Post-Quantum Network
 
-[![CI](https://github.com/augmentation-ai/vpqn/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/augmentation-ai/vpqn/actions/workflows/ci.yml)
-[![Release: v0.1.0](https://img.shields.io/badge/release-v0.1.0-2ea043.svg)](https://github.com/augmentation-ai/vpqn/releases/tag/v0.1.0)
+[![CI](https://github.com/augmentation-ai/VPQN/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/augmentation-ai/VPQN/actions/workflows/ci.yml)
+[![Release: v0.1.0](https://img.shields.io/badge/release-v0.1.0-2ea043.svg)](https://github.com/augmentation-ai/VPQN/releases/tag/v0.1.0)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 [![Go](https://img.shields.io/badge/go-1.27.4-00add8.svg)](go/go.mod)
-[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Android-1f6feb.svg)](https://github.com/augmentation-ai/vpqn/releases/tag/v0.1.0)
+[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Android-1f6feb.svg)](https://github.com/augmentation-ai/VPQN/releases/tag/v0.1.0)
 
 A private, self-hosted device network with post-quantum encryption on every link. You run the coordinator and the
 relays yourself; no third party sees your traffic or your device list. Run it standalone on Linux, Windows, macOS, or
@@ -21,7 +21,7 @@ embed it directly into an Android app.
 ## 60-Second 1-Line Quick Install (Linux `x86_64`)
 
 ```bash
-mkdir -p ~/.vpqn && cd ~/.vpqn && curl -fLO https://github.com/augmentation-ai/vpqn/releases/download/v0.1.0/vpqn-v0.1.0-x86_64-unknown-linux-gnu.tar.gz && curl -fLO https://github.com/augmentation-ai/vpqn/releases/download/v0.1.0/SHA256SUMS && sha256sum -c --ignore-missing SHA256SUMS && tar -xzf vpqn-v0.1.0-x86_64-unknown-linux-gnu.tar.gz && ./vpqn-v0.1.0-x86_64-unknown-linux-gnu/vpqn --help
+mkdir -p ~/.vpqn && cd ~/.vpqn && curl -fLO https://github.com/augmentation-ai/VPQN/releases/download/v0.1.0/vpqn-v0.1.0-x86_64-unknown-linux-gnu.tar.gz && curl -fLO https://github.com/augmentation-ai/VPQN/releases/download/v0.1.0/SHA256SUMS && sha256sum -c --ignore-missing SHA256SUMS && tar -xzf vpqn-v0.1.0-x86_64-unknown-linux-gnu.tar.gz && ./vpqn-v0.1.0-x86_64-unknown-linux-gnu/vpqn --help
 ```
 
 - **Windows PC / macOS / Android (`.aar`) / Stock Tailscale:** copy-paste commands in **[INSTALL.md](INSTALL.md)** (`Get-FileHash -Algorithm SHA256` on PowerShell, `shasum -a 256` on macOS, Gradle `.aar` for Android).
@@ -95,8 +95,8 @@ for Windows PowerShell, macOS, Android Gradle, and stock Tailscale instructions)
 
 ```bash
 mkdir -p vpqn-v0.1.0 && cd vpqn-v0.1.0
-curl -fLO https://github.com/augmentation-ai/vpqn/releases/download/v0.1.0/vpqn-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
-curl -fLO https://github.com/augmentation-ai/vpqn/releases/download/v0.1.0/SHA256SUMS
+curl -fLO https://github.com/augmentation-ai/VPQN/releases/download/v0.1.0/vpqn-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
+curl -fLO https://github.com/augmentation-ai/VPQN/releases/download/v0.1.0/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
 tar -xzf vpqn-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
 cd vpqn-v0.1.0-x86_64-unknown-linux-gnu

@@ -25,7 +25,7 @@ mkdir -p ~/.vpqn && cd ~/.vpqn && curl -fLO https://github.com/augmentation-ai/v
 ```
 
 - **Windows PC / macOS / Android (`.aar`) / Stock Tailscale:** copy-paste commands in **[INSTALL.md](INSTALL.md)** (`Get-FileHash -Algorithm SHA256` on PowerShell, `shasum -a 256` on macOS, Gradle `.aar` for Android).
-- **Pairing with AI Agents (1-line MCP memory):** pair VPQN's private post-quantum mesh with [**augmem**](https://github.com/augmentation-ai/augmem) (`13.9 MB` native Rust binary, `0 MB` idle RAM, `1 ms` opens, `8–25 MiB` active RAM, `~37 ms` exact scan at `1.03M x 384`, zero LLM calls in memory/retrieval):
+- **Pairing with AI Agents (1-line MCP memory):** pair VPQN's private post-quantum mesh with [**augmem**](../../augmem) (`13.9 MB` native Rust binary, `0 MB` idle RAM, `1 ms` opens, `8–25 MiB` active RAM, `~37 ms` exact scan at `1.03M x 384`, zero LLM calls in memory/retrieval):
   ```bash
   claude mcp add augmem -- ~/.augmem/augmem --mcp --store ~/.augmem/memory.store
   # Also works 1-line in Codex CLI (`codex mcp add`), Gemini CLI (`gemini mcp add`), Cursor, and Windsurf

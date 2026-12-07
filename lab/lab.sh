@@ -107,18 +107,29 @@ down() { # stop only our PIDs, and wait until they are gone so their ports are f
 }
 ts() { local n="$1"; shift; "$BIN/tailscale" --socket="$RUN/ts/$n/ts.sock" "$@"; }
 
+stop_pid() {
+  local pf="$RUN/pids/$1.pid"
+  [ -f "$pf" ] || return 0
+  local p; p=$(cat "$pf")
+  kill "$p" 2>/dev/null || true
+  for _ in $(seq 30); do kill -0 "$p" 2>/dev/null || break; sleep 0.1; done
+  kill -0 "$p" 2>/dev/null && kill -9 "$p" 2>/dev/null || true
+  rm -f "$pf"
+}
 case "${1:-}" in
   up) up ;; down) down ;;
   ts) shift; ts "$@" ;;
   hs) shift; $HS "$@" ;;
   reset) down; rm -rf "$RUN" ;;
-  relay-restart) kill "$(cat "$RUN/pids/derper.pid")"; sleep 1; start_relay1 ;;
-  relay-stop) kill "$(cat "$RUN/pids/derper.pid")"; rm -f "$RUN/pids/derper.pid" ;;
+  relay-restart) stop_pid derper; start_relay1 ;;
+  relay2-restart) stop_pid derper2; start_relay2 ;;
+  relays-restart) stop_pid derper; stop_pid derper2; start_relay1; start_relay2 ;;
+  relay-stop) stop_pid derper ;;
   relay-start) start_relay1 ;;
-  relay2-stop) kill "$(cat "$RUN/pids/derper2.pid")"; rm -f "$RUN/pids/derper2.pid" ;;
+  relay2-stop) stop_pid derper2 ;;
   relay2-start) start_relay2 ;;   # RELAY_VERIFY_URL picks the admission path
   hs-stop) kill "$(cat "$RUN/pids/headscale.pid")"; rm -f "$RUN/pids/headscale.pid" ;;
   hs-start) start headscale "$RUN/logs/headscale.log" $HS serve
             for i in $(seq 50); do curl -fs http://127.0.0.1:$((18080+OFF))/health >/dev/null && break; sleep 0.2; done ;;
-  *) echo "usage: $0 up|down|reset|relay-restart|relay-stop|relay-start|relay2-stop|relay2-start|hs-stop|hs-start|ts <node> <args>|hs <args>"; exit 2 ;;
+  *) echo "usage: $0 up|down|reset|relay-restart|relay2-restart|relays-restart|relay-stop|relay-start|relay2-stop|relay2-start|hs-stop|hs-start|ts <node> <args>|hs <args>"; exit 2 ;;
 esac

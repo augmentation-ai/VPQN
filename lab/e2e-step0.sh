@@ -14,7 +14,7 @@ cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null; done; }
 trap cleanup EXIT
 link() { # name code -> starts `vpqn link` in the background
   local d="$RUN/link/$1"; rm -rf "$d"; mkdir -p "$d"
-  setsid "$BIN/vpqn" link --dir "$d" --link-base "$LINK" --code "$2" --hostname "$1" --pq require > "$RUN/logs/link-$1.log" 2>&1 < /dev/null &
+  setsid "$BIN/vpqn" link --dir "$d" --link-base "$LINK" --allow-insecure-loopback --code "$2" --hostname "$1" --pq require > "$RUN/logs/link-$1.log" 2>&1 < /dev/null &
   pids+=($!)
 }
 running() { "$BIN/vpqn" devices --dir "$RUN/link/$1" >/dev/null 2>&1; }

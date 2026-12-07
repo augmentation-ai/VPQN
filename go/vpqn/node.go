@@ -501,7 +501,7 @@ func (n *Node) Devices(ctx context.Context, probe bool) ([]Device, error) {
 		if st2, err := n.lc.Status(ctx); err == nil {
 			for i := range devs {
 				for _, ps := range st2.Peer {
-					if ps.PublicKey.String() == devs[i].NodeKey {
+					if ps != nil && ps.PublicKey.String() == devs[i].NodeKey {
 						devs[i].Protocol, devs[i].Encryption = ps.Protocol, EncryptionOf(ps.Protocol)
 					}
 				}

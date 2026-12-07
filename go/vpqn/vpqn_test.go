@@ -1,6 +1,7 @@
 package vpqn
 
 import (
+	"context"
 	"crypto/tls"
 	"net"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/types/key"
 )
 
 func TestEventLogDetectsTampering(t *testing.T) {
@@ -206,5 +208,28 @@ func TestEncryptionBadge(t *testing.T) {
 	}
 	if kindOf([]string{"tag:exit"}) != "exit" {
 		t.Error("tag:exit kind")
+	}
+}
+
+func TestDevicesEmptyAndNilSelfStatusDoesNotPanic(t *testing.T) {
+	ctx := context.Background()
+	if devs := Devices(ctx, nil, nil); len(devs) != 0 {
+		t.Fatalf("nil status: got %d devices", len(devs))
+	}
+	if devs := Devices(ctx, &ipnstate.Status{}, nil); len(devs) != 0 {
+		t.Fatalf("empty status: got %d devices", len(devs))
+	}
+	k1 := key.NewNode().Public()
+	k2 := key.NewNode().Public()
+	st := &ipnstate.Status{
+		BackendState: "Running",
+		Peer: map[key.NodePublic]*ipnstate.PeerStatus{
+			k1: {HostName: "zeta", PublicKey: k1, Online: true},
+			k2: {HostName: "alpha", PublicKey: k2, Online: true},
+		},
+	}
+	devs := Devices(ctx, st, nil)
+	if len(devs) != 2 || devs[0].Name != "alpha" || devs[1].Name != "zeta" {
+		t.Fatalf("nil-Self peer sorting failed: %+v", devs)
 	}
 }

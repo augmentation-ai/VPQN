@@ -36,6 +36,24 @@ for abi in arm64-v8a x86_64; do
     echo "build host path in jni/$abi/libgojni.so: $(wc -l < "$V/leak-$abi.txt") line(s) (stop)"; exit 3
   fi
 done
+# Compile-check the documented Android quickstart API against classes.jar inside the built AAR.
+unzip -q "$V/out.aar" classes.jar -d "$V" || { echo "missing classes.jar in out.aar (stop)"; exit 3; }
+cat > "$V/AarApiSmoke.java" <<'EOF'
+import vpqn.mobile.Mobile;
+public final class AarApiSmoke {
+  public static void check(String stateDir, String joinKeyOrEmpty) throws Exception {
+    Mobile.start(stateDir, "https://coord.example.com", joinKeyOrEmpty, "android-phone", "");
+    String h = Mobile.healthJSON();
+    String d = Mobile.devicesJSON(true);
+    String doc = Mobile.doctorJSON();
+    Mobile.stop();
+    Mobile.leave();
+    Mobile.forget(stateDir);
+    if (h == null || d == null || doc == null) throw new IllegalStateException();
+  }
+}
+EOF
+javac -cp "$V/classes.jar" -d "$V" "$V/AarApiSmoke.java" || { echo "AAR API compile check failed (stop)"; exit 3; }
 SUM="$(sha256sum "$V/out.aar" | cut -d' ' -f1)"
 mv "$V/out.aar" "$OUT"
 printf 'go-tree %s\nsha256 %s\n' "$TREE" "$SUM" > "$OUT.source"

@@ -32,47 +32,58 @@ admitted_log() { grep -c "$1" "$RUN/logs/admit.log"; }
 
 show "baseline: coordination server up"
 check "relayed device reachable through our relay (PQ)" wait_for 30 through_relay
-"$BIN/vpqn" devices --dir "$RUN/step1/s1-client" --probe | python3 -c "import json,sys;[print('  s1-client sees %-12s path=%s relay=%s'%(d['name'],d['path'],d.get('relay',''))) for d in json.load(sys.stdin) if d['name']=='s1-relayed']"
-check "it really is on the relay path" bash -c "$BIN/vpqn devices --dir $RUN/step1/s1-client --probe | python3 -c \"import json,sys;d=[x for x in json.load(sys.stdin) if x['name']=='s1-relayed'][0];sys.exit(0 if d['path']=='relay' else 1)\""
+"$BIN/vpqn" devices --dir "$RUN/step1/s1-client" --probe > "$RUN/step1-devices.json"
+python3 -c "import json;[print('  s1-client sees %-12s path=%s relay=%s'%(d['name'],d['path'],d.get('relay',''))) for d in json.load(open('$RUN/step1-devices.json')) if d['name']=='s1-relayed']"
+check "it really is on the relay path" python3 -c "import json,sys;d=[x for x in json.load(open('$RUN/step1-devices.json')) if x['name']=='s1-relayed'][0];sys.exit(0 if d['path']=='relay' else 1)"
+homed_relay=$(python3 -c "import json;d=[x for x in json.load(open('$RUN/step1-devices.json')) if x['name']=='s1-relayed'][0];print(d.get('relay',''))" 2>/dev/null || true)
+relay_probe_port=$((13340+OFF))
+case "$homed_relay" in
+  *901*|*lab2*) relay_probe_port=$((13342+OFF)) ;;
+esac
+echo "  active relay detected: ${homed_relay:-default} (probe port $relay_probe_port; restarts cover both lab regions 900 & 901)"
 
-show "OUTAGE: coordination server stopped, relay restarted (every device must be re-admitted)"
+show "OUTAGE: coordination server stopped, relays restarted (every device must be re-admitted)"
 $L hs-stop; sleep 1
 check "coordination server is really down" bash -c "! curl -fs -m 2 http://127.0.0.1:$((18080+OFF))/health"
-$L relay-restart
+$L relays-restart
 check "known device is re-admitted from the cache and reachable" wait_for 60 through_relay
 check "admission came from the cache (outage-cached in the log)" bash -c "[ \$(grep -c outage-cached $RUN/logs/admit.log) -ge 1 ]"
-"$BIN/derpprobe-unknown" -port $((13340+OFF)) | sed 's/^/  stranger: /'
-check "a stranger's key is still refused during the outage" bash -c "out=\$($BIN/derpprobe-unknown -port $((13340+OFF))); [ \$? = 0 ] && echo \"\$out\" | grep -q '^refused'"
+"$BIN/derpprobe-unknown" -port "$relay_probe_port" | sed 's/^/  stranger: /'
+check "a stranger's key is still refused during the outage" bash -c "out=\$($BIN/derpprobe-unknown -port $relay_probe_port); [ \$? = 0 ] && echo \"\$out\" | grep -q '^refused'"
 check "refusal came from the cache (outage-unknown in the log)" bash -c "[ \$(grep -c outage-unknown $RUN/logs/admit.log) -ge 1 ]"
 
 show "cache survives its own restart during the outage"
 kill "$(cat "$RUN/pids/admit.pid")"; sleep 0.5
 setsid nohup "$BIN/vpqn-admit" -listen 127.0.0.1:$((18096+OFF)) -upstream http://127.0.0.1:$((18080+OFF))/verify -state "$RUN/admit-cache.json" \
    -secret-file "$RUN/secrets/admit" >> "$RUN/logs/admit.log" 2>&1 < /dev/null & echo $! > "$RUN/pids/admit.pid"
-sleep 1; $L relay-restart
+sleep 1; $L relays-restart
 check "known device re-admitted after cache restart" wait_for 60 through_relay
 
-show "CONTROL: same outage, relay asks the coordination server directly (no cache)"
-RELAY_VERIFY_URL=http://127.0.0.1:$((18080+OFF))/verify $L relay-restart
+show "CONTROL: same outage, relays ask the coordination server directly (no cache)"
+RELAY_VERIFY_URL=http://127.0.0.1:$((18080+OFF))/verify $L relays-restart
 check "without the cache the known device is cut off (single point of failure shown)" stays_down 25 through_relay
-RELAY_VERIFY_URL= $L relay-restart
+RELAY_VERIFY_URL='' $L relays-restart
 check "back on the cache: reachable again" wait_for 60 through_relay
 
 show "revocation during the outage"
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer wrong" -d '{"node_keys":["'"$nk"'"]}' http://127.0.0.1:$((18096+OFF))/v1/revoke)
 check "revoke without the secret is refused (401)" test "$code" = 401
 curl -s -X POST -H "Authorization: Bearer $(cat "$RUN/secrets/admit")" -d '{"node_keys":["'"$nk"'"]}' http://127.0.0.1:$((18096+OFF))/v1/revoke | sed 's/^/  /'
-$L relay-restart
+$L relays-restart
 check "revoked device is refused by the relay during the outage" stays_down 25 through_relay
 check "refusal came from the revocation (outage-revoked in the log)" bash -c "[ \$(grep -c outage-revoked $RUN/logs/admit.log) -ge 1 ]"
 
 show "coordination server back: it is the authority again"
-$L hs-start; $L relay-restart
+$L hs-start; $L relays-restart
 check "device the server still knows is admitted again" wait_for 90 through_relay
 
 show "unlink pushes revocation to the relay cache (step 0 + step 1)"
 d="$RUN/step1/s1-linked"; rm -rf "$d"
-setsid "$BIN/vpqn" link --dir "$d" --link-base http://127.0.0.1:$((18095+OFF)) --code AAAA-2222 --hostname s1-linked > "$RUN/logs/step1-linked.log" 2>&1 < /dev/null & pids+=($!)
+# Mint a fresh single-use enrollment code on every run so step1 works standalone, after step0, and on retests.
+s1_raw="S1$(openssl rand -hex 3 | tr '[:lower:]' '[:upper:]')"
+s1_code="${s1_raw:0:4}-${s1_raw:4:4}"
+printf '%s alice\n' "$s1_raw" >> "$RUN/link-codes"
+setsid "$BIN/vpqn" link --dir "$d" --link-base http://127.0.0.1:$((18095+OFF)) --allow-insecure-loopback --code "$s1_code" --hostname s1-linked > "$RUN/logs/step1-linked.log" 2>&1 < /dev/null & pids+=($!)
 wait_for 30 "$BIN/vpqn" devices --dir "$d"
 before=$(grep -c 'revoked 1 node keys' "$RUN/logs/admit.log")
 "$BIN/vpqn" unlink --dir "$d" >/dev/null

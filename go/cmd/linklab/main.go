@@ -35,18 +35,25 @@ func main() {
 	}
 	var mu sync.Mutex
 	pending := map[string]string{}
+	used := map[string]bool{}
 	tokens := map[string]device{}
-	f, err := os.Open(*codes)
-	if err != nil {
+	loadCodes := func() error {
+		f, err := os.Open(*codes)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		sc := bufio.NewScanner(f)
+		for sc.Scan() {
+			if p := strings.Fields(sc.Text()); len(p) == 2 && !used[p[0]] {
+				pending[p[0]] = p[1]
+			}
+		}
+		return sc.Err()
+	}
+	if err := loadCodes(); err != nil {
 		log.Fatal(err)
 	}
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		if p := strings.Fields(sc.Text()); len(p) == 2 {
-			pending[p[0]] = p[1]
-		}
-	}
-	f.Close()
 	client := &linknet.Client{URL: *enrollURL, Secret: strings.TrimSpace(string(sec))}
 	lookup := func(tok string) (linknet.Linked, bool) {
 		mu.Lock()
@@ -65,7 +72,14 @@ func main() {
 		json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req)
 		mu.Lock()
 		acct, ok := pending[req.Code]
-		delete(pending, req.Code)
+		if !ok && !used[req.Code] {
+			_ = loadCodes()
+			acct, ok = pending[req.Code]
+		}
+		if ok {
+			delete(pending, req.Code)
+			used[req.Code] = true
+		}
 		mu.Unlock()
 		if !ok {
 			w.WriteHeader(400)

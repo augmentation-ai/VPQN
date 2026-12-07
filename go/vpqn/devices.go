@@ -78,6 +78,9 @@ func Devices(ctx context.Context, st *ipnstate.Status, p Pinger) []Device {
 	keys := st.Peers()
 	for _, k := range keys {
 		ps := st.Peer[k]
+		if ps == nil {
+			continue
+		}
 		d := fromPeer(st, ps)
 		switch {
 		case !ps.Online:
@@ -123,7 +126,13 @@ func Devices(ctx context.Context, st *ipnstate.Status, p Pinger) []Device {
 		}
 		out = append(out, d)
 	}
-	sort.SliceStable(out[1:], func(i, j int) bool { return out[i+1].Name < out[j+1].Name })
+	start := 0
+	if st.Self != nil {
+		start = 1
+	}
+	if len(out) > start+1 {
+		sort.SliceStable(out[start:], func(i, j int) bool { return out[start+i].Name < out[start+j].Name })
+	}
 	return out
 }
 

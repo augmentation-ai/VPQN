@@ -18,6 +18,29 @@ embed it directly into an Android app.
 > development and multi-model security review is enforced automatically by `scripts/preship.sh`. Do not rely on `v0.1.0`
 > for life-safety or regulated workloads until an independent external security audit is completed.
 
+## 60-Second 1-Line Quick Install (Linux `x86_64`)
+
+```bash
+mkdir -p ~/.vpqn && cd ~/.vpqn && curl -fLO https://github.com/augmentation-ai/vpqn/releases/download/v0.1.0/vpqn-v0.1.0-x86_64-unknown-linux-gnu.tar.gz && curl -fLO https://github.com/augmentation-ai/vpqn/releases/download/v0.1.0/SHA256SUMS && sha256sum -c --ignore-missing SHA256SUMS && tar -xzf vpqn-v0.1.0-x86_64-unknown-linux-gnu.tar.gz && ./vpqn-v0.1.0-x86_64-unknown-linux-gnu/vpqn --help
+```
+
+- **Windows PC / macOS / Android (`.aar`) / Stock Tailscale:** copy-paste commands in **[INSTALL.md](INSTALL.md)** (`Get-FileHash -Algorithm SHA256` on PowerShell, `shasum -a 256` on macOS, Gradle `.aar` for Android).
+- **Pairing with AI Agents (1-line MCP memory):** pair VPQN's private post-quantum mesh with [**augmem**](https://github.com/augmentation-ai/augmem) (`13.9 MB` native Rust binary, `0 MB` idle RAM, `1 ms` opens, `8–25 MiB` active RAM, `~37 ms` exact scan at `1.03M x 384`, zero LLM calls in memory/retrieval):
+  ```bash
+  claude mcp add augmem -- ~/.augmem/augmem --mcp --store ~/.augmem/memory.store
+  # Also works 1-line in Codex CLI (`codex mcp add`), Gemini CLI (`gemini mcp add`), Cursor, and Windsurf
+  ```
+
+## Scale & Security Posture
+
+| Property | Measured / Verified Behavior |
+|---|---|
+| **Post-quantum transport** | Hybrid `ML-KEM-768 + X25519` WireGuard + `X25519MLKEM768` post-quantum TLS (`--pq require`) |
+| **Relay admission** | Self-hosted `derper` + fail-closed `vpqn-admit` cache survives coordinator outages while refusing revoked keys |
+| **Zero third-party relays** | 100% self-hosted (`headscale` + your own relays); no third party sees traffic or device lists |
+| **Embeddable runtime** | User-space `tsnet` CLI (`vpqn`) + Android `vpqn-v0.1.0.aar` — no root VPN driver required |
+| **Release gate** | `scripts/preship.sh --root` (`go vet`, full `go test`, standalone boundary, bound `.aar` parity) |
+
 ## Built Into Connector Apps (Zero User Setup) vs. Developer & Self-Hosted Use
 
 VPQN is designed to disappear inside connector apps so end users never have to think about VPNs or networking:

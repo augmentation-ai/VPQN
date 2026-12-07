@@ -183,3 +183,45 @@ func TestValidateLinkBaseAndPairRequiresHTTPS(t *testing.T) {
 		t.Fatalf("pair with explicit loopback flag failed: %v", err)
 	}
 }
+
+func TestRunStatusPill(t *testing.T) {
+	// Missing api.addr -> Disconnected cleanly.
+	var out bytes.Buffer
+	if err := runStatus(t.TempDir(), &out); err != nil {
+		t.Fatalf("missing node status failed: %v", err)
+	}
+	if got := strings.TrimSpace(out.String()); got != "VPQN · Disconnected" {
+		t.Fatalf("want VPQN · Disconnected, got %q", got)
+	}
+
+	// Live API returning direct PQ status_pill.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/health" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer tok-status" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"healthy":true,"state":"Running","connection_mode":"direct","status_pill":"VPQN · Direct P2P (Post-Quantum)"}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	dir := t.TempDir()
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	if err := os.WriteFile(filepath.Join(dir, "api.addr"), []byte(addr+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "api.token"), []byte("tok-status\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := runStatus(dir, &out); err != nil {
+		t.Fatalf("live status failed: %v", err)
+	}
+	if got := strings.TrimSpace(out.String()); got != "VPQN · Direct P2P (Post-Quantum)" {
+		t.Fatalf("want live pill, got %q", got)
+	}
+}

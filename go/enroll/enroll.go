@@ -24,6 +24,7 @@ import (
 type Headscale interface {
 	EnsureUser(ctx context.Context, name string) (uint64, error)
 	CreateKey(ctx context.Context, userID uint64, ttl time.Duration) (key string, keyID uint64, err error)
+	ExpireKey(ctx context.Context, id uint64) error
 	Nodes(ctx context.Context) ([]Node, error)
 	DeleteNode(ctx context.Context, id uint64) error
 }
@@ -211,8 +212,19 @@ func (s *Server) Remove(ctx context.Context, deviceID string) (int, error) {
 			log.Printf("enroll: relay revoke: %v (relays will learn on the next check)", err)
 		}
 	}
+	// Expire every join credential ever issued for this device so an unused
+	// pre-auth key cannot be redeemed after unlink.
+	for _, kid := range d.KeyIDs {
+		if err := s.HS.ExpireKey(ctx, kid); err != nil {
+			low := strings.ToLower(err.Error())
+			if strings.Contains(low, "already expired") || strings.Contains(low, "not found") {
+				continue
+			}
+			return n, fmt.Errorf("expire pre-auth key %d: %w", kid, err)
+		}
+	}
 	delete(s.devices, deviceID)
-	log.Printf("enroll: removed device=%s nodes=%d", deviceID, n)
+	log.Printf("enroll: removed device=%s nodes=%d keys_expired=%d", deviceID, n, len(d.KeyIDs))
 	return n, s.save()
 }
 
@@ -287,6 +299,10 @@ func (c CLI) CreateKey(ctx context.Context, userID uint64, ttl time.Duration) (s
 	}
 	err := c.run(ctx, &k, "preauthkeys", "create", "--user", fmt.Sprint(userID), "--expiration", fmt.Sprintf("%dm", int(ttl.Minutes())))
 	return k.Key, k.ID, err
+}
+
+func (c CLI) ExpireKey(ctx context.Context, id uint64) error {
+	return c.run(ctx, nil, "preauthkeys", "expire", "--id", fmt.Sprint(id))
 }
 
 func (c CLI) Nodes(ctx context.Context) ([]Node, error) {

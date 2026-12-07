@@ -28,6 +28,8 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -40,9 +42,12 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		usage()
+		usage(os.Stderr, 2)
 	}
 	cmd, args := os.Args[1], os.Args[2:]
+	if cmd == "-h" || cmd == "--help" || cmd == "help" {
+		usage(os.Stdout, 0)
+	}
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	dir := fs.String("dir", "", "state directory")
 	control := fs.String("control", "", "coordination server URL")
@@ -53,12 +58,13 @@ func main() {
 	api := fs.String("api", "127.0.0.1:0", "local API address (loopback)")
 	probe := fs.Bool("probe", false, "probe each device's path")
 	verbose := fs.Bool("v", false, "verbose network logs")
-	linkBase := fs.String("link-base", "", "link server base URL (link)")
+	linkBase := fs.String("link-base", "", "link server base URL (link; requires https://)")
+	allowInsecureLoopback := fs.Bool("allow-insecure-loopback", false, "allow http:// link-base on loopback only (local lab testing)")
 	code := fs.String("code", "", "link code from your link server")
 	fs.Parse(args)
 	switch cmd {
 	case "link":
-		if err := pair(*dir, *linkBase, *code, *host); err != nil {
+		if err := pair(*dir, *linkBase, *code, *host, *allowInsecureLoopback); err != nil {
 			log.Fatal("link failed: ", err)
 		}
 		log.Printf("vpqn: %s is linked; joining the network", *host)
@@ -140,7 +146,7 @@ func main() {
 		}
 		fmt.Printf("intact: %d events, hash chain verified\n", n)
 	default:
-		usage()
+		usage(os.Stderr, 2)
 	}
 }
 
@@ -172,6 +178,9 @@ func runUnlink(dir string, out io.Writer) error {
 		return fmt.Errorf("unlink: link record unreadable (%v); delete %s and run unlink again to finish the local wipe", err, lp)
 	}
 	if !l.Revoked {
+		if _, err := validateLinkBase(l.Base, true); err != nil {
+			return fmt.Errorf("unlink: %w", err)
+		}
 		// Any non-200 (a 401 included) is an error: it does not prove this
 		// device was revoked, so nothing local is touched or rewritten.
 		if _, err := post(context.Background(), l.Base+"/unlink", l.Token, nil); err != nil {
@@ -351,16 +360,51 @@ func post(ctx context.Context, url, token string, body any) ([]byte, error) {
 	return out, nil
 }
 
+// validateLinkBase requires https:// for pairing/enrollment URLs so one-time
+// codes, device tokens, and join keys never travel in cleartext. Plain http://
+// is accepted only when allowInsecureLoopback is true AND the host is loopback.
+func validateLinkBase(raw string, allowInsecureLoopback bool) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "", fmt.Errorf("invalid --link-base URL %q", raw)
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return strings.TrimRight(u.String(), "/"), nil
+	case "http":
+		h := strings.ToLower(u.Hostname())
+		isLoopback := h == "localhost"
+		if !isLoopback {
+			if ip, err := netip.ParseAddr(h); err == nil && ip.Unmap().IsLoopback() {
+				isLoopback = true
+			}
+		}
+		if allowInsecureLoopback && isLoopback {
+			return strings.TrimRight(u.String(), "/"), nil
+		}
+		if isLoopback {
+			return "", fmt.Errorf("--link-base %q uses http://; pass https:// (or --allow-insecure-loopback for local lab testing)", raw)
+		}
+		return "", fmt.Errorf("--link-base %q must use https:// (cleartext http:// is refused for non-loopback hosts)", raw)
+	default:
+		return "", fmt.Errorf("--link-base %q must use https://", raw)
+	}
+}
+
 // pair runs the link step (a one-time code from the link server) and saves the device token.
-func pair(dir, base, code, name string) error {
+func pair(dir, base, code, name string, allowInsecureLoopback bool) error {
 	if base == "" || code == "" {
 		return fmt.Errorf("--link-base and --code are required")
+	}
+	cleanBase, err := validateLinkBase(base, allowInsecureLoopback)
+	if err != nil {
+		return err
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	code = strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(code))
-	out, err := post(context.Background(), strings.TrimRight(base, "/")+"/pair", "", map[string]any{"code": code, "device": map[string]string{"name": name}})
+	out, err := post(context.Background(), cleanBase+"/pair", "", map[string]any{"code": code, "device": map[string]string{"name": name}})
 	if err != nil {
 		return err
 	}
@@ -371,12 +415,16 @@ func pair(dir, base, code, name string) error {
 	if err := json.Unmarshal(out, &r); err != nil || r.Token == "" {
 		return fmt.Errorf("bad pair response")
 	}
-	return writeLink(dir, link{Base: strings.TrimRight(base, "/"), DeviceID: r.DeviceID, Token: r.Token})
+	return writeLink(dir, link{Base: cleanBase, DeviceID: r.DeviceID, Token: r.Token})
 }
 
 // enrollFromLink trades the device token for a single-use network key.
 func enrollFromLink(ctx context.Context, l link) (string, string, error) {
-	out, err := post(ctx, l.Base+"/net/enroll", l.Token, map[string]string{"device_id": l.DeviceID})
+	cleanBase, err := validateLinkBase(l.Base, true)
+	if err != nil {
+		return "", "", err
+	}
+	out, err := post(ctx, cleanBase+"/net/enroll", l.Token, map[string]string{"device_id": l.DeviceID})
 	if err != nil {
 		return "", "", err
 	}
@@ -390,7 +438,7 @@ func enrollFromLink(ctx context.Context, l link) (string, string, error) {
 	return r.ControlURL, r.Key, nil
 }
 
-func usage() {
-	fmt.Fprintln(os.Stderr, "usage: vpqn up|link|unlink|devices|doctor|events|health|heal|exit-nodes|exit-node|proxy|fetch|pqcheck|verify-log ...")
-	os.Exit(2)
+func usage(w io.Writer, code int) {
+	fmt.Fprintln(w, "usage: vpqn up|link|unlink|devices|doctor|events|health|heal|exit-nodes|exit-node|proxy|fetch|pqcheck|verify-log ...")
+	os.Exit(code)
 }

@@ -48,6 +48,25 @@ aar() {
     strings "$t/$abi.so" > "$t/$abi.txt" || return 1
     if grep -qE '/srv/|/home/|/Users/|[A-Za-z]:\\Users' "$t/$abi.txt"; then echo "build host path in jni/$abi/libgojni.so"; return 1; fi
   done
+  unzip -q "$AAR" classes.jar -d "$t" && [ -s "$t/classes.jar" ] || { echo "missing classes.jar in AAR"; return 1; }
+  if command -v javac >/dev/null 2>&1; then
+    cat > "$t/AarApiSmoke.java" <<'EOF'
+import vpqn.mobile.Mobile;
+public final class AarApiSmoke {
+  public static void check(String stateDir, String joinKeyOrEmpty) throws Exception {
+    Mobile.start(stateDir, "https://coord.example.com", joinKeyOrEmpty, "android-phone", "");
+    String h = Mobile.healthJSON();
+    String d = Mobile.devicesJSON(true);
+    String doc = Mobile.doctorJSON();
+    Mobile.stop();
+    Mobile.leave();
+    Mobile.forget(stateDir);
+    if (h == null || d == null || doc == null) throw new IllegalStateException();
+  }
+}
+EOF
+    javac -cp "$t/classes.jar" -d "$t" "$t/AarApiSmoke.java" || { echo "AAR API compile check failed"; return 1; }
+  fi
 }
 same_rev() {
   [ "$(git rev-parse --verify HEAD^{commit})" = "$REV" ] || { echo "HEAD moved during preship (was ${REV:0:7})"; return 1; }

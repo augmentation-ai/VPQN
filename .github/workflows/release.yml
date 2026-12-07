@@ -69,7 +69,7 @@ jobs:
           for bin in vpqn vpqn-admit vpqn-enroll; do
             go build -trimpath -ldflags="-s -w -buildid=" -o "$STAGE/${bin}${{ matrix.ext }}" "./cmd/${bin}"
           done
-          cp ../LICENSE ../README.md ../THIRD_PARTY_NOTICES.md ../LICENSING.md "$STAGE/"
+          cp ../LICENSE ../README.md ../INSTALL.md ../SELFHOST.md ../SECURITY.md ../DESIGN.md ../BUILD-LOG.md ../THIRD_PARTY_NOTICES.md ../LICENSING.md "$STAGE/"
           for bin in vpqn vpqn-admit vpqn-enroll; do
             if strings "$STAGE/${bin}${{ matrix.ext }}" | grep -qE '/home/runner|/srv/|/Users/'; then
               echo "build-host path leak in ${bin}" >&2
@@ -79,7 +79,8 @@ jobs:
       - name: Smoke test Linux binary
         if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
         run: |
-          "./stage/vpqn-${{ steps.meta.outputs.tag }}-${{ matrix.target }}/vpqn" --help >/dev/null || true
+          set -euo pipefail
+          "./stage/vpqn-${{ steps.meta.outputs.tag }}-${{ matrix.target }}/vpqn" --help >/dev/null
       - name: Package archive
         run: |
           mkdir -p artifacts

@@ -164,14 +164,16 @@ import vpqn.mobile.Mobile
 
 val stateDir = File(context.noBackupFilesDir, "vpqn").apply { mkdirs() }.absolutePath
 
-// Start with a single-use join key on first run; pass "" on subsequent restarts
-Mobile.start(stateDir, "https://coord.example.com", joinKeyOrEmpty, "android-phone", true)
+// Start with a single-use join key on first run; pass "" on subsequent restarts.
+// The 5th argument is comma-separated tags (or "" for none).
+Mobile.start(stateDir, "https://coord.example.com", joinKeyOrEmpty, "android-phone", "")
 
-val healthJson = Mobile.health(stateDir)
-val devicesJson = Mobile.devices(stateDir)
+val healthJson = Mobile.healthJSON()
+val devicesJson = Mobile.devicesJSON(true)
 
-// Stop cleanly on shutdown, or forget local state when unlinking the device
+// Stop cleanly on shutdown, or leave and forget local state when unlinking the device
 Mobile.stop()
+// Mobile.leave()
 // Mobile.forget(stateDir)
 ```
 

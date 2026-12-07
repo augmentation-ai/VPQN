@@ -13,10 +13,12 @@ import (
 )
 
 type fakeHS struct {
-	users map[string]uint64
-	keys  uint64
-	nodes []Node
-	down  bool
+	users     map[string]uint64
+	keys      uint64
+	expired   []uint64
+	expireErr error
+	nodes     []Node
+	down      bool
 }
 
 func (f *fakeHS) EnsureUser(_ context.Context, n string) (uint64, error) {
@@ -31,6 +33,13 @@ func (f *fakeHS) EnsureUser(_ context.Context, n string) (uint64, error) {
 func (f *fakeHS) CreateKey(context.Context, uint64, time.Duration) (string, uint64, error) {
 	f.keys++
 	return fmt.Sprintf("hskey-auth-%d", f.keys), f.keys, nil
+}
+func (f *fakeHS) ExpireKey(_ context.Context, id uint64) error {
+	if f.expireErr != nil {
+		return f.expireErr
+	}
+	f.expired = append(f.expired, id)
+	return nil
 }
 func (f *fakeHS) Nodes(context.Context) ([]Node, error) { return f.nodes, nil }
 func (f *fakeHS) DeleteNode(_ context.Context, id uint64) error {
@@ -105,8 +114,41 @@ func TestEnrollAndRemove(t *testing.T) {
 	if strings.Join(*revoked, ",") != "nodekey:old,nodekey:renewed" {
 		t.Fatalf("relays not told: %v", *revoked)
 	}
+	if len(hs.expired) != 2 || hs.expired[0] != 1 || hs.expired[1] != 2 {
+		t.Fatalf("join keys not expired on remove: %v", hs.expired)
+	}
 	if w := do(s2, "DELETE", "/v1/devices/ph_1", sec, ""); !strings.Contains(w.Body.String(), `"nodes_deleted":0`) {
 		t.Fatalf("second remove: %s", w.Body)
+	}
+}
+
+func TestRemoveExpiresUnusedJoinKeys(t *testing.T) {
+	hs := &fakeHS{users: map[string]uint64{}}
+	s, _ := newServer(t, hs)
+	sec := s.Secret
+
+	// Device enrolls twice but NEVER joins headscale (zero nodes registered).
+	if w := do(s, "POST", "/v1/enroll", sec, `{"account":"alice","device_id":"ph_unused","device_name":"Pending"}`); w.Code != 200 {
+		t.Fatalf("enroll 1: %d %s", w.Code, w.Body)
+	}
+	if w := do(s, "POST", "/v1/enroll", sec, `{"account":"alice","device_id":"ph_unused","device_name":"Pending"}`); w.Code != 200 {
+		t.Fatalf("enroll 2: %d %s", w.Code, w.Body)
+	}
+
+	// If ExpireKey fails transiently, Remove fails and preserves state for retry.
+	hs.expireErr = fmt.Errorf("headscale busy")
+	if w := do(s, "DELETE", "/v1/devices/ph_unused", sec, ""); w.Code != 500 {
+		t.Fatalf("expected 500 when expire fails, got %d %s", w.Code, w.Body)
+	}
+
+	// Retry once headscale recovers: both unused join keys must be expired.
+	hs.expireErr = nil
+	w := do(s, "DELETE", "/v1/devices/ph_unused", sec, "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"nodes_deleted":0`) {
+		t.Fatalf("remove unused device: %d %s", w.Code, w.Body)
+	}
+	if len(hs.expired) != 2 || hs.expired[0] != 1 || hs.expired[1] != 2 {
+		t.Fatalf("unused join keys were not revoked: %v", hs.expired)
 	}
 }
 

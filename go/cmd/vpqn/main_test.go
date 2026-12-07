@@ -140,3 +140,46 @@ func TestCallFailsOnTruncatedHTTPBody(t *testing.T) {
 		t.Fatal("doCall must fail on a truncated HTTP response body")
 	}
 }
+
+func TestValidateLinkBaseAndPairRequiresHTTPS(t *testing.T) {
+	// Remote HTTP is always refused (with or without the loopback test flag).
+	for _, allow := range []bool{false, true} {
+		if _, err := validateLinkBase("http://link.example.com", allow); err == nil {
+			t.Fatalf("remote http:// must be rejected (allowLoopback=%v)", allow)
+		}
+		if _, err := validateLinkBase("http://198.51.100.10:8080", allow); err == nil {
+			t.Fatalf("non-loopback IP http:// must be rejected (allowLoopback=%v)", allow)
+		}
+	}
+	// Loopback HTTP is refused by default, permitted only with explicit loopback flag.
+	if _, err := validateLinkBase("http://127.0.0.1:18095", false); err == nil {
+		t.Fatal("loopback http:// must be rejected without --allow-insecure-loopback")
+	}
+	if got, err := validateLinkBase("http://127.0.0.1:18095/", true); err != nil || got != "http://127.0.0.1:18095" {
+		t.Fatalf("loopback http:// with flag: got=%q err=%v", got, err)
+	}
+	if got, err := validateLinkBase("http://[::1]:18095", true); err != nil || got != "http://[::1]:18095" {
+		t.Fatalf("ipv6 loopback http:// with flag: got=%q err=%v", got, err)
+	}
+	// HTTPS is always accepted.
+	if got, err := validateLinkBase("https://link.example.com/", false); err != nil || got != "https://link.example.com" {
+		t.Fatalf("https:// link-base: got=%q err=%v", got, err)
+	}
+	// End-to-end pair() refuses remote HTTP before making any network call.
+	if err := pair(t.TempDir(), "http://link.example.com", "AAAA-2222", "dev", false); err == nil {
+		t.Fatal("pair must refuse non-HTTPS remote link-base")
+	}
+	// End-to-end pair() refuses loopback HTTP without flag and succeeds with flag.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"device_id":"d1","token":"t1"}`))
+	}))
+	t.Cleanup(srv.Close)
+	if err := pair(t.TempDir(), srv.URL, "AAAA-2222", "dev", false); err == nil {
+		t.Fatal("pair must refuse loopback http:// without allowInsecureLoopback")
+	}
+	dir := t.TempDir()
+	if err := pair(dir, srv.URL, "AAAA-2222", "dev", true); err != nil {
+		t.Fatalf("pair with explicit loopback flag failed: %v", err)
+	}
+}

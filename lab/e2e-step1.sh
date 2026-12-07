@@ -83,7 +83,7 @@ d="$RUN/step1/s1-linked"; rm -rf "$d"
 s1_raw="S1$(openssl rand -hex 3 | tr '[:lower:]' '[:upper:]')"
 s1_code="${s1_raw:0:4}-${s1_raw:4:4}"
 printf '%s alice\n' "$s1_raw" >> "$RUN/link-codes"
-setsid "$BIN/vpqn" link --dir "$d" --link-base http://127.0.0.1:$((18095+OFF)) --code "$s1_code" --hostname s1-linked > "$RUN/logs/step1-linked.log" 2>&1 < /dev/null & pids+=($!)
+setsid "$BIN/vpqn" link --dir "$d" --link-base http://127.0.0.1:$((18095+OFF)) --allow-insecure-loopback --code "$s1_code" --hostname s1-linked > "$RUN/logs/step1-linked.log" 2>&1 < /dev/null & pids+=($!)
 wait_for 30 "$BIN/vpqn" devices --dir "$d"
 before=$(grep -c 'revoked 1 node keys' "$RUN/logs/admit.log")
 "$BIN/vpqn" unlink --dir "$d" >/dev/null

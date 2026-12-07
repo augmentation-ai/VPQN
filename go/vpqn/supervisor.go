@@ -43,6 +43,9 @@ func HealthOf(st *ipnstate.Status) Health {
 		h.HomeRelay = st.Self.Relay
 	}
 	for _, p := range st.Peer {
+		if p == nil {
+			continue
+		}
 		if p.Online {
 			h.PeersOnline++
 		}

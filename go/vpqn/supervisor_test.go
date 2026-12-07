@@ -35,8 +35,69 @@ func TestHealthOf(t *testing.T) {
 	if h := HealthOf(&ipnstate.Status{BackendState: "NeedsLogin", Self: &ipnstate.PeerStatus{Relay: "x"}}); h.Healthy {
 		t.Errorf("needs login: %+v", h)
 	}
-	if h := HealthOf(nil); h.Healthy {
-		t.Error("nil status")
+	if h := HealthOf(nil); h.Healthy || h.StatusPill != "VPQN · Disconnected" || h.ConnectionMode != "disconnected" {
+		t.Errorf("nil status: %+v", h)
+	}
+}
+
+func TestHealthStatusPill(t *testing.T) {
+	k1, k2 := key.NewNode().Public(), key.NewNode().Public()
+	directPQ := &ipnstate.Status{
+		BackendState: "Running",
+		Self:         &ipnstate.PeerStatus{Online: true, Relay: "relay1"},
+		Peer: map[key.NodePublic]*ipnstate.PeerStatus{
+			k1: {HostName: "peer-a", Online: true, CurAddr: "198.51.100.2:41641", Protocol: ipnstate.ProtocolWireGuardV1TSPQHybridV1},
+			k2: {HostName: "peer-b", Online: true, Relay: "relay1"},
+		},
+	}
+	h := HealthOf(directPQ)
+	if h.StatusPill != "VPQN · Direct P2P (Post-Quantum)" || h.ConnectionMode != "direct" || h.DirectPeers != 1 || h.RelayedPeers != 1 || h.PQPeers != 1 {
+		t.Fatalf("direct PQ pill mismatch: %+v", h)
+	}
+
+	directClassical := &ipnstate.Status{
+		BackendState: "Running",
+		Self:         &ipnstate.PeerStatus{Online: true, Relay: "relay1"},
+		Peer: map[key.NodePublic]*ipnstate.PeerStatus{
+			k1: {HostName: "peer-a", Online: true, CurAddr: "198.51.100.2:41641", Protocol: "wireguard-v1"},
+		},
+	}
+	h = HealthOf(directClassical)
+	if h.StatusPill != "VPQN · Direct P2P (Encrypted)" || h.ConnectionMode != "direct" || h.PQPeers != 0 {
+		t.Fatalf("direct classical pill mismatch: %+v", h)
+	}
+
+	relayed := &ipnstate.Status{
+		BackendState: "Running",
+		Self:         &ipnstate.PeerStatus{Online: true, Relay: "relay1"},
+		Peer: map[key.NodePublic]*ipnstate.PeerStatus{
+			k1: {HostName: "peer-a", Online: true, Relay: "yyz"},
+		},
+	}
+	h = HealthOf(relayed)
+	if h.StatusPill != "VPQN · Relayed (yyz)" || h.ConnectionMode != "relayed" || h.RelayedPeers != 1 {
+		t.Fatalf("relayed pill mismatch: %+v", h)
+	}
+
+	selfOnly := &ipnstate.Status{
+		BackendState: "Running",
+		Self:         &ipnstate.PeerStatus{Online: true, Relay: "relay1"},
+	}
+	h = HealthOf(selfOnly)
+	if h.StatusPill != "VPQN · Connected" || h.ConnectionMode != "connected" {
+		t.Fatalf("self-only pill mismatch: %+v", h)
+	}
+
+	starting := &ipnstate.Status{BackendState: "Starting", Self: &ipnstate.PeerStatus{}}
+	h = HealthOf(starting)
+	if h.StatusPill != "VPQN · Connecting…" || h.ConnectionMode != "connecting" {
+		t.Fatalf("starting pill mismatch: %+v", h)
+	}
+
+	stopped := &ipnstate.Status{BackendState: "Stopped", Self: &ipnstate.PeerStatus{}}
+	h = HealthOf(stopped)
+	if h.StatusPill != "VPQN · Disconnected" || h.ConnectionMode != "disconnected" {
+		t.Fatalf("stopped pill mismatch: %+v", h)
 	}
 }
 

@@ -9,6 +9,7 @@
 //	vpqn fetch   --dir D http://device:port/path
 //	vpqn pqcheck --dir D host:port
 //	vpqn health  --dir D                       (connection health, for the badge)
+//	vpqn status  --dir D                       (live one-line VPQN status pill)
 //	vpqn heal    --dir D [reason]              (rebind + re-probe; apps call it on network change or wake)
 //	vpqn exit-nodes --dir D                    (exit nodes on offer; using one is off by default)
 //	vpqn exit-node  --dir D [NAME|ID]          (route internet traffic through it; no argument = off)
@@ -130,6 +131,10 @@ func main() {
 		call(*dir, "POST", "/v1/pqcheck", fs.Arg(0))
 	case "health":
 		call(*dir, "GET", "/v1/health", "")
+	case "status":
+		if err := runStatus(*dir, os.Stdout); err != nil {
+			log.Fatal(err)
+		}
 	case "heal":
 		call(*dir, "POST", "/v1/heal", strings.Join(fs.Args(), " "))
 	case "exit-nodes":
@@ -438,7 +443,28 @@ func enrollFromLink(ctx context.Context, l link) (string, string, error) {
 	return r.ControlURL, r.Key, nil
 }
 
+func runStatus(dir string, out io.Writer) error {
+	var buf bytes.Buffer
+	if err := doCall(dir, "GET", "/v1/health", "", &buf); err != nil {
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
+			_, werr := fmt.Fprintln(out, "VPQN · Disconnected")
+			return werr
+		}
+		return err
+	}
+	var h vpqn.Health
+	if err := json.Unmarshal(buf.Bytes(), &h); err != nil {
+		return fmt.Errorf("status: decode health: %w", err)
+	}
+	pill := h.StatusPill
+	if pill == "" {
+		pill = "VPQN · Disconnected"
+	}
+	_, err := fmt.Fprintln(out, pill)
+	return err
+}
+
 func usage(w io.Writer, code int) {
-	fmt.Fprintln(w, "usage: vpqn up|link|unlink|devices|doctor|events|health|heal|exit-nodes|exit-node|proxy|fetch|pqcheck|verify-log ...")
+	fmt.Fprintln(w, "usage: vpqn up|link|unlink|devices|doctor|events|health|status|heal|exit-nodes|exit-node|proxy|fetch|pqcheck|verify-log ...")
 	os.Exit(code)
 }

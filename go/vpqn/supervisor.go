@@ -21,6 +21,11 @@ type Health struct {
 	Control        bool       `json:"control_connected"` // connected to the coordinator right now
 	HomeRelay      string     `json:"home_relay"`        // relay region this node is homed on ("" = none reachable)
 	PeersOnline    int        `json:"peers_online"`
+	DirectPeers    int        `json:"direct_peers"`
+	RelayedPeers   int        `json:"relayed_peers"`
+	PQPeers        int        `json:"pq_peers"`
+	ConnectionMode string     `json:"connection_mode"` // direct, relayed, connected, connecting, disconnected
+	StatusPill     string     `json:"status_pill"`     // live user-facing status pill backed by real telemetry
 	Warnings       []string   `json:"warnings,omitempty"`
 	ExitNode       string     `json:"exit_node,omitempty"` // name of the exit node in use, "" = off
 	Heals          int        `json:"heals"`
@@ -31,7 +36,10 @@ type Health struct {
 
 // HealthOf judges a status snapshot. Pure, so it is unit-tested without a network.
 func HealthOf(st *ipnstate.Status) Health {
-	h := Health{}
+	h := Health{
+		ConnectionMode: "disconnected",
+		StatusPill:     "VPQN · Disconnected",
+	}
 	if st == nil {
 		h.Why = "no status"
 		return h
@@ -42,12 +50,31 @@ func HealthOf(st *ipnstate.Status) Health {
 		h.Control = st.Self.Online
 		h.HomeRelay = st.Self.Relay
 	}
-	for _, p := range st.Peer {
+	directPQ := 0
+	activeRelay := ""
+	for _, k := range st.Peers() {
+		p := st.Peer[k]
 		if p == nil {
 			continue
 		}
 		if p.Online {
 			h.PeersOnline++
+			pq := EncryptionOf(p.Protocol) == "post-quantum"
+			if pq {
+				h.PQPeers++
+			}
+			switch {
+			case p.CurAddr != "":
+				h.DirectPeers++
+				if pq {
+					directPQ++
+				}
+			case p.PeerRelay != "" || p.Relay != "":
+				h.RelayedPeers++
+				if activeRelay == "" && p.Relay != "" {
+					activeRelay = p.Relay
+				}
+			}
 		}
 		if p.ExitNode {
 			h.ExitNode = shortName(p)
@@ -56,10 +83,37 @@ func HealthOf(st *ipnstate.Status) Health {
 	switch {
 	case h.State != "Running":
 		h.Why = "not running (" + h.State + ")"
+		if h.State == "Starting" {
+			h.ConnectionMode = "connecting"
+			h.StatusPill = "VPQN · Connecting…"
+		}
 	case h.HomeRelay == "":
 		h.Why = "no relay reachable"
 	default:
 		h.Healthy = true
+		switch {
+		case h.DirectPeers > 0:
+			h.ConnectionMode = "direct"
+			if directPQ > 0 {
+				h.StatusPill = "VPQN · Direct P2P (Post-Quantum)"
+			} else {
+				h.StatusPill = "VPQN · Direct P2P (Encrypted)"
+			}
+		case h.RelayedPeers > 0:
+			h.ConnectionMode = "relayed"
+			derp := activeRelay
+			if derp == "" {
+				derp = h.HomeRelay
+			}
+			if derp != "" {
+				h.StatusPill = "VPQN · Relayed (" + derp + ")"
+			} else {
+				h.StatusPill = "VPQN · Relayed"
+			}
+		default:
+			h.ConnectionMode = "connected"
+			h.StatusPill = "VPQN · Connected"
+		}
 	}
 	return h
 }

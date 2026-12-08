@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -223,5 +225,63 @@ func TestRunStatusPill(t *testing.T) {
 	}
 	if got := strings.TrimSpace(out.String()); got != "VPQN · Direct P2P (Post-Quantum)" {
 		t.Fatalf("want live pill, got %q", got)
+	}
+}
+
+// TestCLIHelpFlagsExitZero verifies v0.1.1 CLI regression (closing v0.1.0 exit-2
+// on --help): running the built vpqn binary with --help, -h, or help exits 0 with
+// usage text on stdout and empty stderr, while missing/unknown commands exit 2.
+func TestCLIHelpFlagsExitZero(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "vpqn")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	build := exec.Command("go", "build", "-o", bin, ".")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build vpqn failed: %v\n%s", err, out)
+	}
+
+	for _, arg := range []string{"--help", "-h", "help"} {
+		t.Run("help_"+arg, func(t *testing.T) {
+			cmd := exec.Command(bin, arg)
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout = &stdout
+			cmd.Stderr = &stderr
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("vpqn %s exited non-zero: %v (stdout=%q stderr=%q)", arg, err, stdout.String(), stderr.String())
+			}
+			if !strings.Contains(stdout.String(), "usage: vpqn ") {
+				t.Fatalf("vpqn %s missing usage on stdout: %q", arg, stdout.String())
+			}
+			if stderr.Len() != 0 {
+				t.Fatalf("vpqn %s wrote unexpected stderr: %q", arg, stderr.String())
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{name: "no_args", args: nil},
+		{name: "unknown_cmd", args: []string{"no-such-subcommand"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command(bin, tc.args...)
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout = &stdout
+			cmd.Stderr = &stderr
+			err := cmd.Run()
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
+				t.Fatalf("vpqn %v want exit code 2, got err=%v", tc.args, err)
+			}
+			if !strings.Contains(stderr.String(), "usage: vpqn ") {
+				t.Fatalf("vpqn %v missing usage on stderr: %q", tc.args, stderr.String())
+			}
+			if stdout.Len() != 0 {
+				t.Fatalf("vpqn %v wrote unexpected stdout: %q", tc.args, stdout.String())
+			}
+		})
 	}
 }

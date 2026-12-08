@@ -48,12 +48,17 @@ aar() {
     strings "$t/$abi.so" > "$t/$abi.txt" || return 1
     if grep -qE '/srv/|/home/|/Users/|[A-Za-z]:\\Users' "$t/$abi.txt"; then echo "build host path in jni/$abi/libgojni.so"; return 1; fi
   done
+  unzip -p "$AAR" AndroidManifest.xml | grep -q 'android.permission.INTERNET' || { echo "AAR AndroidManifest.xml missing android.permission.INTERNET"; return 1; }
   unzip -q "$AAR" classes.jar -d "$t" && [ -s "$t/classes.jar" ] || { echo "missing classes.jar in AAR"; return 1; }
   if command -v javac >/dev/null 2>&1; then
     cat > "$t/AarApiSmoke.java" <<'EOF'
+import java.io.File;
 import vpqn.mobile.Mobile;
 public final class AarApiSmoke {
-  public static void check(String stateDir, String joinKeyOrEmpty) throws Exception {
+  public static void check(File noBackupFilesDir, String joinKeyOrEmpty) throws Exception {
+    File dir = new File(noBackupFilesDir, "vpqn");
+    dir.mkdirs();
+    String stateDir = dir.getAbsolutePath();
     Mobile.start(stateDir, "https://coord.example.com", joinKeyOrEmpty, "android-phone", "");
     String h = Mobile.healthJSON();
     String d = Mobile.devicesJSON(true);

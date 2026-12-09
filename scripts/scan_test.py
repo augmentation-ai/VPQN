@@ -89,6 +89,9 @@ CASES = [
     ("real author e-mail", dict(files={"a.txt": "ok\n"}, email="someone" + "@" + "realmail.net"), ("history", "--root", "HEAD"), 1),
     ("deny-listed noreply identity", dict(files={"a.txt": "ok\n"}, email="secret-host" + "@" + "users.noreply.github.com"), ("history", "--root", "HEAD"), 1),
     ("clean history", dict(files={"a.txt": "ok\n"}), ("history", "--root", "HEAD"), 0),
+    ("public contact in LICENSING.md", dict(files={"LICENSING.md": "Contact: " + "hello" + "@" + "augmentationai.com\n"}), ("tree", "HEAD"), 0),
+    ("gmail in LICENSING.md", dict(files={"LICENSING.md": "Contact: " + "someone" + "@" + "gmail.com\n"}), ("tree", "HEAD"), 1),
+    ("public contact outside LICENSING.md", dict(files={"a.txt": "hello" + "@" + "augmentationai.com\n"}), ("tree", "HEAD"), 1),
 ]
 
 

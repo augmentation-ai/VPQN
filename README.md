@@ -1,31 +1,31 @@
 # VPQN: Virtual Post-Quantum Network
 
 [![CI](https://github.com/augmentation-ai/VPQN/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/augmentation-ai/VPQN/actions/workflows/ci.yml)
-[![Release: v0.1.0](https://img.shields.io/badge/release-v0.1.0-2ea043.svg)](https://github.com/augmentation-ai/VPQN/releases/tag/v0.1.0)
+[![Release: v0.1.1](https://img.shields.io/badge/release-v0.1.1-2ea043.svg)](https://github.com/augmentation-ai/VPQN/releases/tag/v0.1.1)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 [![Go](https://img.shields.io/badge/go-1.27.4-00add8.svg)](go/go.mod)
-[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Android-1f6feb.svg)](https://github.com/augmentation-ai/VPQN/releases/tag/v0.1.0)
+[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Android-1f6feb.svg)](https://github.com/augmentation-ai/VPQN/releases/tag/v0.1.1)
 
 A private, self-hosted device network with post-quantum encryption on every link. You run the coordinator and the
 relays yourself; no third party sees your traffic or your device list. Run it standalone on Linux, Windows, macOS, or
 embed it directly into an Android app.
 
-> **Companion open-source project:** Pair VPQN with [**augmem**](../../augmem) — our single-binary local-first Rust
+> **Companion open-source project:** Pair VPQN with [**augmem**](https://github.com/augmentation-ai/augmem) — our single-binary local-first Rust
 > long-term memory engine for AI agents, published by [Augmentation AI](https://augmentationai.com) in the same
 > GitHub organization.
 
-> **Status (`v0.1.0`):** pre-external-audit, lab-proven release (see `BUILD-LOG.md`). Every bug class found during
-> development and multi-model security review is enforced automatically by `scripts/preship.sh`. Do not rely on `v0.1.0`
+> **Status (`v0.1.1`):** pre-external-audit, lab-proven release (see `BUILD-LOG.md`). Every bug class found during
+> development and multi-model security review is enforced automatically by `scripts/preship.sh`. Do not rely on `v0.1.1`
 > for life-safety or regulated workloads until an independent external security audit is completed.
 
 ## 60-Second 1-Line Quick Install (Linux `x86_64`)
 
 ```bash
-mkdir -p ~/.vpqn && cd ~/.vpqn && curl -fLO https://github.com/augmentation-ai/VPQN/releases/download/v0.1.0/vpqn-v0.1.0-x86_64-unknown-linux-gnu.tar.gz && curl -fLO https://github.com/augmentation-ai/VPQN/releases/download/v0.1.0/SHA256SUMS && sha256sum -c --ignore-missing SHA256SUMS && tar -xzf vpqn-v0.1.0-x86_64-unknown-linux-gnu.tar.gz && ./vpqn-v0.1.0-x86_64-unknown-linux-gnu/vpqn --help
+mkdir -p ~/.vpqn && cd ~/.vpqn && curl -fLO https://github.com/augmentation-ai/VPQN/releases/download/v0.1.1/vpqn-v0.1.1-x86_64-unknown-linux-gnu.tar.gz && curl -fLO https://github.com/augmentation-ai/VPQN/releases/download/v0.1.1/SHA256SUMS && sha256sum -c --ignore-missing SHA256SUMS && tar -xzf vpqn-v0.1.1-x86_64-unknown-linux-gnu.tar.gz && ./vpqn-v0.1.1-x86_64-unknown-linux-gnu/vpqn --help
 ```
 
 - **Windows PC / macOS / Android (`.aar`) / Stock Tailscale:** copy-paste commands in **[INSTALL.md](INSTALL.md)** (`Get-FileHash -Algorithm SHA256` on PowerShell, `shasum -a 256` on macOS, Gradle `.aar` for Android).
-- **Pairing with AI Agents (1-line MCP memory):** pair VPQN's private post-quantum mesh with [**augmem**](../../augmem) (`13.9 MB` native Rust binary, `0 MB` idle RAM, `1 ms` opens, `8–25 MiB` active RAM, `~37 ms` exact scan at `1.03M x 384`, zero LLM calls in memory/retrieval):
+- **Pairing with AI Agents (1-line MCP memory):** pair VPQN's private post-quantum mesh with [**augmem**](https://github.com/augmentation-ai/augmem) (`13.9 MB` native Rust binary, `0 MB` idle RAM, `1 ms` opens, `8–25 MiB` active RAM, `~37 ms` exact scan at `1.03M x 384`, zero LLM calls in memory/retrieval):
   ```bash
   claude mcp add augmem -- ~/.augmem/augmem --mcp --store ~/.augmem/memory.store
   # Also works 1-line in Codex CLI (`codex mcp add`), Gemini CLI (`gemini mcp add`), Cursor, and Windsurf
@@ -38,7 +38,7 @@ mkdir -p ~/.vpqn && cd ~/.vpqn && curl -fLO https://github.com/augmentation-ai/V
 | **Post-quantum transport** | Hybrid `ML-KEM-768 + X25519` WireGuard + `X25519MLKEM768` post-quantum TLS (`--pq require`) |
 | **Relay admission** | Self-hosted `derper` + fail-closed `vpqn-admit` cache survives coordinator outages while refusing revoked keys |
 | **Zero third-party relays** | 100% self-hosted (`headscale` + your own relays); no third party sees traffic or device lists |
-| **Embeddable runtime** | User-space `tsnet` CLI (`vpqn`) + Android `vpqn-v0.1.0.aar` — no root VPN driver required |
+| **Embeddable runtime** | User-space `tsnet` CLI (`vpqn`) + Android `vpqn-v0.1.1.aar` — no root VPN driver required |
 | **Release gate** | `scripts/preship.sh --root` (`go vet`, full `go test`, standalone boundary, bound `.aar` parity) |
 
 ## Built Into Connector Apps (Zero User Setup) vs. Developer & Self-Hosted Use
@@ -80,12 +80,12 @@ VPQN is designed to disappear inside connector apps so end users never have to t
 
 ## Platforms
 
-| Platform | Artifact (`v0.1.0`) | Status |
+| Platform | Artifact (`v0.1.1`) | Status |
 |---|---|---|
-| **Linux (`x86_64`)** | `vpqn-v0.1.0-x86_64-unknown-linux-gnu.tar.gz` | Tested on `amd64` (`vpqn`, `vpqn-admit`, `vpqn-enroll`); `arm64`/`armv7` cross-build |
-| **Windows PC (`x86_64`)** | `vpqn-v0.1.0-x86_64-pc-windows-msvc.zip` | Stripped `vpqn.exe`, `vpqn-admit.exe`, `vpqn-enroll.exe` (cross-built; see `INSTALL.md`) |
-| **macOS (Apple Silicon & Intel)** | `vpqn-v0.1.0-aarch64-apple-darwin.tar.gz`, `vpqn-v0.1.0-x86_64-apple-darwin.tar.gz` | Stripped universal-CLI targets (cross-built; see `INSTALL.md` quarantine note) |
-| **Android (`arm64-v8a`, `x86_64`)** | `vpqn-v0.1.0.aar` | `gomobile` library built by `android-aar.sh`, tested on real Android hardware |
+| **Linux (`x86_64`)** | `vpqn-v0.1.1-x86_64-unknown-linux-gnu.tar.gz` | Tested on `amd64` (`vpqn`, `vpqn-admit`, `vpqn-enroll`). CI also cross-builds `linux/arm64`; that archive is not in the release |
+| **Windows PC (`x86_64`)** | `vpqn-v0.1.1-x86_64-pc-windows-msvc.zip` | Stripped `vpqn.exe`, `vpqn-admit.exe`, `vpqn-enroll.exe` (cross-built; see `INSTALL.md`) |
+| **macOS (Apple Silicon & Intel)** | `vpqn-v0.1.1-aarch64-apple-darwin.tar.gz`, `vpqn-v0.1.1-x86_64-apple-darwin.tar.gz` | Stripped CLI targets (cross-built; see `INSTALL.md` quarantine note) |
+| **Android (`arm64-v8a`, `x86_64`)** | `vpqn-v0.1.1.aar` | `gomobile` library built by `android-aar.sh` (`arm64-v8a` and `x86_64`), tested on real Android hardware |
 | **Stock Tailscale clients** | Standard Tailscale app / CLI | Joins any VPQN coordinator with `--login-server=https://coord.example.com` |
 
 ## 60-Second Quick Start (Linux)
@@ -94,12 +94,12 @@ Download the prebuilt archive, verify its SHA-256 checksum, and join your coordi
 for Windows PowerShell, macOS, Android Gradle, and stock Tailscale instructions):
 
 ```bash
-mkdir -p vpqn-v0.1.0 && cd vpqn-v0.1.0
-curl -fLO https://github.com/augmentation-ai/VPQN/releases/download/v0.1.0/vpqn-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
-curl -fLO https://github.com/augmentation-ai/VPQN/releases/download/v0.1.0/SHA256SUMS
+mkdir -p vpqn-v0.1.1 && cd vpqn-v0.1.1
+curl -fLO https://github.com/augmentation-ai/VPQN/releases/download/v0.1.1/vpqn-v0.1.1-x86_64-unknown-linux-gnu.tar.gz
+curl -fLO https://github.com/augmentation-ai/VPQN/releases/download/v0.1.1/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf vpqn-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
-cd vpqn-v0.1.0-x86_64-unknown-linux-gnu
+tar -xzf vpqn-v0.1.1-x86_64-unknown-linux-gnu.tar.gz
+cd vpqn-v0.1.1-x86_64-unknown-linux-gnu
 
 # Join your coordinator with post-quantum TLS required
 ./vpqn up --dir ~/.local/share/vpqn \
@@ -120,7 +120,7 @@ cd vpqn-v0.1.0-x86_64-unknown-linux-gnu
 
 - **Desktop / Server:** run the `vpqn` binary as a local sidecar and talk to its authenticated loopback API (`api.addr`
   + `api.token` inside `--dir`) or SOCKS5 proxy.
-- **Android:** embed `vpqn-v0.1.0.aar` (`go/mobile`; see **[INSTALL.md](INSTALL.md#android-vpqn-v010aar)**).
+- **Android:** embed `vpqn-v0.1.1.aar` (`go/mobile`; see **[INSTALL.md](INSTALL.md#android-vpqn-v011aar)**).
 - **Zero-touch enrolment:** mount `linknet.Handler` on your device-link server or run `vpqn-enroll` so users never see
   or type a pre-auth key; unlinking removes the node cleanly.
 
@@ -153,4 +153,4 @@ BSD-3-Clause and are installed separately. Contributions are welcome under the C
 (`CONTRIBUTING.md`, `CLA.md`). Security issues: `SECURITY.md`.
 
 VPQN is built and maintained by [Augmentation AI](https://augmentationai.com) (see also our companion open-source
-local-first memory engine, **augmem**, published in the same GitHub organization).
+local-first memory engine, [**augmem**](https://github.com/augmentation-ai/augmem), published in the same GitHub organization).

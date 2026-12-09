@@ -27,6 +27,8 @@ KEY = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY|hskey-(auth|api)-[A-Za-z0-9_-]{
                  r"|\bxox[abp]-[A-Za-z0-9-]{10,}|\bAIza[0-9A-Za-z_-]{30,}")
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}")
 EMAIL_OK = re.compile(r"@example\.(com|net|org)$")
+# Official commercial contact. Split so this source file does not itself contain an address.
+PUBLIC_CONTACT = "hello" + "@" + "augmentationai.com"
 IPV4 = re.compile(r"(?<![0-9.])((?:[0-9]{1,3}\.){3}[0-9]{1,3})(?![0-9.])")
 # Loopback, unspecified, the CGNAT network address (stock headscale prefix), documentation ranges, masks.
 IP_OK = re.compile(r"^(127\.|0\.0\.0\.0$|100\.64\.0\.0$|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.|255\.)")
@@ -80,6 +82,8 @@ def check_line(path, text, deny, products, mod, credit=(), allow_noreply=False):
         if path == "THIRD_PARTY_NOTICES.md":
             break  # generated: upstream authors' own copyright lines
         if EMAIL_OK.search(e) or (allow_noreply and AUTHOR_OK.search(e)):
+            continue
+        if path == "LICENSING.md" and e.lower() == PUBLIC_CONTACT:
             continue
         rules.append("e-mail address")
         break

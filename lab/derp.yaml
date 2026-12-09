@@ -1,5 +1,5 @@
 # Our own relays only. Lab: two TLS derpers (regions 900 and 901) on loopback with a self-signed cert (DERP frames
-# carry WireGuard ciphertext either way). Production: see deploy/derp-map.yaml.
+# carry WireGuard ciphertext either way). Production: see examples/selfhost/derp-map.yaml.
 regions:
   900:
     regionid: 900

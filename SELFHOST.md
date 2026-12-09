@@ -18,9 +18,8 @@ Open only the ports needed on your public coordinator and relay host(s):
 
 | Port / Protocol | Service | Purpose |
 |---|---|---|
-| `TCP 80` | Reverse proxy / `derper` ACME | Let's Encrypt HTTP-01 certificate challenge (optional if using DNS-01) |
-| `TCP 443` | Coordinator (`headscale` behind TLS) | Control plane HTTPS for `vpqn` and stock Tailscale clients |
-| `TCP 8443` | Relay (`derper`) | Encrypted DERP relay fallback when direct UDP is blocked |
+| `TCP 80` | Relay `derper`, and the coordinator if it uses HTTP-01 | Let's Encrypt HTTP-01 certificate challenge (optional if using DNS-01) |
+| `TCP 443` | Coordinator reverse proxy on the coordinator host; `derper` on each relay host | Control plane HTTPS, and the encrypted relay. These are different machines |
 | `UDP 3478` | Relay (`derper` STUN) | NAT traversal for direct peer-to-peer WireGuard |
 | `UDP 41641` | Clients / peer hosts (optional) | Direct WireGuard UDP listening port when reachable |
 
@@ -34,22 +33,23 @@ Keep `headscale` metrics/gRPC, `vpqn-admit` (`127.0.0.1`), and `vpqn-enroll` (`1
 Start from `examples/selfhost/headscale.yaml` and `examples/selfhost/derp-map.yaml`:
 
 1. Set `server_url: https://coord.example.com` and your TLS reverse proxy (Caddy/nginx) forwarding to `headscale`.
-2. Disable upstream public DERP maps (`derp.urls: []`) and point `derp.paths` strictly at your own
-   `/etc/headscale/derp-map.yaml`:
+2. Disable upstream public DERP maps (`derp.urls: []`) and point `derp.paths` at your own
+   `/etc/headscale/derp-map.yaml`. Copy `examples/selfhost/derp-map.yaml` (two regions, both
+   `derpport: 443` and `stunport: 3478`) and fill in each relay's hostname and address. The first region looks like this:
 
 ```yaml
 regions:
-  900:
-    regionid: 900
-    regioncode: my-relay-1
-    regionname: My Primary Relay
+  901:
+    regionid: 901
+    regioncode: r1
+    regionname: Relay 1
     nodes:
-      - name: 900a
-        regionid: 900
-        hostname: relay1.example.com
+      - name: 901a
+        regionid: 901
+        hostname: relay1.example.net
         ipv4: 203.0.113.10
-        derpport: 8443
         stunport: 3478
+        derpport: 443
 ```
 
 3. Start `headscale` and create a user + single-use pre-auth key for your first device:
@@ -77,7 +77,7 @@ sudo cp examples/selfhost/derper.service /etc/systemd/system/
 ```
 
 2. Edit `/etc/systemd/system/vpqn-admit.service` and `/etc/systemd/system/derper.service` with your coordinator API URL,
-   read-only API key file (mode `0600`), and relay hostname (`relay1.example.com`). Ensure `derper` points
+   read-only API key file (mode `0600`), and relay hostname (`relay1.example.net`). Ensure `derper` points
    `--verify-client-url` at `vpqn-admit`'s loopback endpoint and passes `--verify-client-url-fail-open=false`.
 
 3. Enable and start both services:
@@ -91,7 +91,7 @@ sudo systemctl enable --now vpqn-admit.service derper.service
 
 ```bash
 # A random unregistered key MUST be refused by your relay
-derpprobe --host relay1.example.com --port 8443
+derpprobe --host relay1.example.net --port 443
 ```
 
 ---
@@ -126,7 +126,7 @@ vpqn health  --dir ~/.local/share/vpqn    # healthy=true, active relay region, e
 vpqn devices --dir ~/.local/share/vpqn    # direct vs relayed path, live PQ WireGuard status per peer
 vpqn doctor  --dir ~/.local/share/vpqn    # plain-language findings with actionable fixes
 vpqn events  --dir ~/.local/share/vpqn    # tamper-evident event log
-vpqn verify-log --dir ~/.local/share/vpqn # verify hash chain integrity of the event log
+vpqn verify-log ~/.local/share/vpqn/events.jsonl  # verify the hash chain; this command takes the log file, not --dir
 ```
 
 To validate your setup locally without root or public servers, run the built-in rootless lab:

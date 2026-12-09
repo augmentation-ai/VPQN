@@ -14,7 +14,7 @@ Companies that want to ship or host VPQN inside a product without the AGPL's obl
 license from Augmentation AI, the maintainer and copyright holder. It covers use, modification and distribution
 under negotiated terms, without the obligation to publish your changes.
 
-Contact: augmentationaiadmin@gmail.com (subject "VPQN commercial license"), or see https://augmentationai.com.
+Contact: hello@augmentationai.com (subject "VPQN commercial license"), or see https://augmentationai.com.
 
 ## Why contributions need a CLA
 

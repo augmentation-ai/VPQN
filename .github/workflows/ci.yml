@@ -24,6 +24,9 @@ jobs:
         run: |
           go vet ./...
           go test ./... -count=1
+      - name: Vulnerability scan
+        working-directory: go
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
       - name: Mobile and CLI race tests
         working-directory: go
         run: |

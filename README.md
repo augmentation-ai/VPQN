@@ -150,7 +150,7 @@ as well. See `LICENSING.md`.
 
 Third-party code retains its own licenses (`THIRD_PARTY_NOTICES.md`). `headscale` and the Tailscale clients are
 BSD-3-Clause and are installed separately. Contributions are welcome under the Contributor License Agreement
-(`CONTRIBUTING.md`, `CLA.md`). Security issues: `SECURITY.md`.
+(`CONTRIBUTING.md`, `CLA.md`) and the code of conduct (`CODE_OF_CONDUCT.md`). Security issues: `SECURITY.md`.
 
 VPQN is built and maintained by [Augmentation AI](https://augmentationai.com) (see also our companion open-source
 local-first memory engine, [**augmem**](https://github.com/augmentation-ai/augmem), published in the same GitHub organization).

@@ -1,6 +1,6 @@
 # Security policy
 
-VPQN is pre-release and has not had an external audit yet.
+The current published release is v0.1.1. It has not had an external audit yet.
 
 ## Reporting a vulnerability
 

@@ -8,3 +8,4 @@
 4. Nothing private in commits: no keys, tokens, real hostnames or addresses. Use the documentation address ranges
    (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24) and `example.com` in tests and docs.
 5. Security problems are reported privately, never in a public issue (`SECURITY.md`).
+6. Follow the code of conduct (`CODE_OF_CONDUCT.md`).

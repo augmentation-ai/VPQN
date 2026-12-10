@@ -1,6 +1,7 @@
 # Example coordination server config (headscale) for a self-hosted vpqn.
-# Replace coord.example.com and the <ANGLE> values. A reverse proxy (e.g. Caddy)
-# terminates TLS with hybrid post-quantum key exchange and proxies to listen_addr.
+# Replace coord.example.com. A reverse proxy (e.g. Caddy) terminates TLS with
+# hybrid post-quantum key exchange and proxies to listen_addr. OpenID Connect
+# is commented out so this file can start for key-only enrolment.
 server_url: https://coord.example.com
 listen_addr: 127.0.0.1:8085
 metrics_listen_addr: 127.0.0.1:9095
@@ -48,13 +49,19 @@ logtail:
   enabled: false
 taildrop:
   enabled: true
-oidc:                           # optional: sign in with any OpenID Connect provider (remove this block for key-only enrolment)
-  only_start_if_oidc_is_available: true
-  issuer: "<OIDC_ISSUER_URL>"
-  client_id: "<OIDC_CLIENT_ID>"
-  client_secret_path: /etc/headscale/oidc_client_secret   # 0600; never put the secret in this file
-  scope: ["openid", "profile", "email"]
-  email_verified_required: true
-  pkce:
-    enabled: true
-    method: S256
+# Optional OpenID Connect sign-in. Leave this commented out for the key-only
+# path in SELFHOST.md. Headscale 0.29 discovers the issuer at startup, and
+# only_start_if_oidc_is_available makes it exit when that issuer is missing
+# or unreachable (a placeholder such as "<OIDC_ISSUER_URL>" does that).
+# Uncomment the block only after the issuer and client id are real, and put
+# the client secret in the 0600 file below (never in this file).
+# oidc:
+#   only_start_if_oidc_is_available: true
+#   issuer: https://idp.example.com
+#   client_id: "<OIDC_CLIENT_ID>"
+#   client_secret_path: /etc/headscale/oidc_client_secret
+#   scope: ["openid", "profile", "email"]
+#   email_verified_required: true
+#   pkce:
+#     enabled: true
+#     method: S256

@@ -30,9 +30,13 @@ Keep `headscale` metrics/gRPC, `vpqn-admit` (`127.0.0.1`), and `vpqn-enroll` (`1
 
 ## 2. Configure the Coordinator (`headscale`)
 
-Start from `examples/selfhost/headscale.yaml` and `examples/selfhost/derp-map.yaml`:
+Start from `examples/selfhost/headscale.yaml` and `examples/selfhost/derp-map.yaml`.
+The coordinator commands below match Headscale 0.29 (`users create`, `preauthkeys create`).
 
 1. Set `server_url: https://coord.example.com` and your TLS reverse proxy (Caddy/nginx) forwarding to `headscale`.
+   Leave the example's `oidc:` block commented out unless you have a real identity provider. Headscale 0.29
+   discovers `oidc.issuer` at startup and, with `only_start_if_oidc_is_available: true`, exits if that issuer
+   is missing or unreachable.
 2. Disable upstream public DERP maps (`derp.urls: []`) and point `derp.paths` at your own
    `/etc/headscale/derp-map.yaml`. Copy `examples/selfhost/derp-map.yaml` (two regions, both
    `derpport: 443` and `stunport: 3478`) and fill in each relay's hostname and address. The first region looks like this:
@@ -52,10 +56,12 @@ regions:
         derpport: 443
 ```
 
-3. Start `headscale` and create a user + single-use pre-auth key for your first device:
+3. Start `headscale` and create a user + single-use pre-auth key for your first device.
+   `--user` is the numeric user id from `headscale users list`, not the username. On a new server the first user is `1`:
 
 ```bash
 headscale users create primary
+headscale users list
 headscale preauthkeys create --user 1 --expiration 15m
 ```
 
@@ -76,9 +82,11 @@ sudo cp examples/selfhost/vpqn-admit.service /etc/systemd/system/
 sudo cp examples/selfhost/derper.service /etc/systemd/system/
 ```
 
-2. Edit `/etc/systemd/system/vpqn-admit.service` and `/etc/systemd/system/derper.service` with your coordinator API URL,
-   read-only API key file (mode `0600`), and relay hostname (`relay1.example.net`). Ensure `derper` points
-   `--verify-client-url` at `vpqn-admit`'s loopback endpoint and passes `--verify-client-url-fail-open=false`.
+2. Edit the copied units. Point `vpqn-admit`'s `-upstream` at your coordinator's verify URL
+   (`https://coord.example.com/verify`). Headscale answers `POST /verify` with no API key. Create
+   `/etc/vpqn-admit/revoke.secret` yourself (mode `0600`); that file is the bearer for `vpqn-admit`'s
+   `/v1/revoke`, not a Headscale API key. Set `derper`'s `-hostname` to `relay1.example.net`. The example
+   already points `-verify-client-url` at `vpqn-admit`'s loopback endpoint and passes `-verify-client-url-fail-open=false`.
 
 3. Enable and start both services:
 

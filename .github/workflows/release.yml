@@ -46,46 +46,69 @@ jobs:
             archive: tar.gz
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
+          cache: false
       - name: Determine release tag
         id: meta
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
           else
-            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+            TAG="$GITHUB_REF_NAME"
           fi
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::release tag must look like v1.2.3"
+            exit 1
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
       - name: Build stripped binaries
         working-directory: go
         env:
           CGO_ENABLED: "0"
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
+          META_TAG: ${{ steps.meta.outputs.tag }}
+          MATRIX_TARGET: ${{ matrix.target }}
+          MATRIX_EXT: ${{ matrix.ext }}
         run: |
-          STAGE="../stage/vpqn-${{ steps.meta.outputs.tag }}-${{ matrix.target }}"
+          STAGE="../stage/vpqn-${META_TAG}-${MATRIX_TARGET}"
           mkdir -p "$STAGE"
           for bin in vpqn vpqn-admit vpqn-enroll; do
-            go build -trimpath -ldflags="-s -w -buildid=" -o "$STAGE/${bin}${{ matrix.ext }}" "./cmd/${bin}"
+            go build -trimpath -ldflags="-s -w -buildid=" -o "$STAGE/${bin}${MATRIX_EXT}" "./cmd/${bin}"
           done
           cp ../LICENSE ../README.md ../INSTALL.md ../SELFHOST.md ../SECURITY.md ../DESIGN.md ../BUILD-LOG.md ../THIRD_PARTY_NOTICES.md ../LICENSING.md "$STAGE/"
           for bin in vpqn vpqn-admit vpqn-enroll; do
-            if strings "$STAGE/${bin}${{ matrix.ext }}" | grep -qE '/home/runner|/srv/|/Users/'; then
+            if strings "$STAGE/${bin}${MATRIX_EXT}" | grep -qE '/home/runner|/srv/|/Users/'; then
               echo "build-host path leak in ${bin}" >&2
               exit 1
             fi
           done
       - name: Smoke test Linux binary
         if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        env:
+          META_TAG: ${{ steps.meta.outputs.tag }}
+          MATRIX_TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          "./stage/vpqn-${{ steps.meta.outputs.tag }}-${{ matrix.target }}/vpqn" --help >/dev/null
+          "./stage/vpqn-${META_TAG}-${MATRIX_TARGET}/vpqn" --help >/dev/null
       - name: Package archive
+        env:
+          META_TAG: ${{ steps.meta.outputs.tag }}
+          MATRIX_TARGET: ${{ matrix.target }}
+          MATRIX_ARCHIVE: ${{ matrix.archive }}
         run: |
           mkdir -p artifacts
-          NAME="vpqn-${{ steps.meta.outputs.tag }}-${{ matrix.target }}"
-          if [ "${{ matrix.archive }}" = "zip" ]; then
+          NAME="vpqn-${META_TAG}-${MATRIX_TARGET}"
+          if [ "$MATRIX_ARCHIVE" = "zip" ]; then
             (cd stage && zip -rq "../artifacts/${NAME}.zip" "${NAME}")
           else
             tar --sort=name --mtime='UTC 2026-01-01' --owner=0 --group=0 --numeric-owner -C stage -czf "artifacts/${NAME}.tar.gz" "${NAME}"
@@ -98,6 +121,7 @@ jobs:
   publish:
     name: Assemble SHA256SUMS and draft release
     needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write

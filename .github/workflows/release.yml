@@ -46,9 +46,12 @@ jobs:
             archive: tar.gz
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
+          cache: false
       - name: Determine release tag
         id: meta
         shell: bash

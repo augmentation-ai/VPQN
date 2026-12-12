@@ -2,7 +2,7 @@
 // app and the desktop apps that embed vpqn. Build the Android
 // library with:  gomobile bind -target=android -androidapi 26 -o vpqn.aar ./mobile
 // It runs the network inside the app (userspace), so no OS VPN permission is
-// needed for the app's own traffic and the bots' device access.
+// needed for the app's own traffic.
 package mobile
 
 import (
@@ -110,7 +110,7 @@ func get() (*vpqn.Node, error) {
 	return node, nil
 }
 
-// DevicesJSON returns the device list (what bots can reach) as JSON.
+// DevicesJSON returns the device list as JSON.
 func DevicesJSON(probe bool) (string, error) {
 	n, err := get()
 	if err != nil {
@@ -183,7 +183,7 @@ func SetExitNode(nameOrID string) error {
 	return err
 }
 
-// APIAddr is the loopback address of the local API (for the app's bots).
+// APIAddr is the loopback address of the local API.
 func APIAddr() string {
 	n, err := get()
 	if err != nil {

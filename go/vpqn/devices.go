@@ -1,7 +1,5 @@
-// Package vpqn is the vpqn network layer that every app embeds:
-// it turns the tailnet state into a device list bots can act on, explains and
-// fixes connectivity (Doctor), adds a post-quantum TLS layer on top of
-// WireGuard, and keeps a tamper-evident log for a later protective watcher.
+// Package vpqn lists mesh devices, diagnoses connectivity, adds post-quantum
+// TLS over WireGuard and maintains a tamper-evident event log.
 package vpqn
 
 import (
@@ -15,7 +13,7 @@ import (
 	"tailscale.com/tailcfg"
 )
 
-// Device is one machine on the user's network as a bot sees it.
+// Device is one machine on the user's network as reported by the client.
 type Device struct {
 	Name       string     `json:"name"`
 	DNSName    string     `json:"dns_name,omitempty"`
@@ -64,7 +62,7 @@ type Pinger interface {
 
 // Devices builds the device list from a status snapshot. When p is non-nil,
 // each online peer is probed once (disco ping, which measures the real path:
-// direct, peer relay or our DERP relay).
+// direct, peer relay or the configured DERP relay).
 func Devices(ctx context.Context, st *ipnstate.Status, p Pinger) []Device {
 	var out []Device
 	if st == nil {

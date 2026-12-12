@@ -149,7 +149,7 @@ func TestStartFailsClosedWithoutControl(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "no coordination server") {
 		t.Fatalf("want fail-closed error, got %v", err)
 	}
-	saveControl(dir, "http://127.0.0.1:1") // nothing listens: the join fails, but against OUR server
+	saveControl(dir, "http://127.0.0.1:1") // nothing listens: the join fails, but against the test endpoint
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	_, err = Start(ctx, Config{Dir: dir, Hostname: "x", JoinTimeout: 2 * time.Second})

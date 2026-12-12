@@ -1,5 +1,4 @@
-// Command vpqn runs an vpqn network node (the same code the apps
-// embed) and talks to a running node's local API.
+// Command vpqn runs a network node and talks to its local API.
 //
 //	vpqn up      --dir D --control URL [--authkey-file F] --hostname H [--tags tag:app] [--pq require|prefer]
 //	vpqn link    --dir D --link-base URL --code CODE --hostname H   (pair, then join: link = network)

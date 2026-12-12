@@ -9,7 +9,7 @@ import (
 	"tailscale.com/ipn/ipnstate"
 )
 
-// Finding is one thing the assistant layer tells the user (or a bot): what is
+// Finding is one thing the diagnostic client reports: what is
 // wrong, why it matters, and the exact fix. Rules are deterministic; no model.
 type Finding struct {
 	Severity string `json:"severity"` // info, warn, risk
@@ -35,11 +35,11 @@ func Doctor(in DoctorInput) []Finding {
 	}
 	st := in.Status
 	if st == nil {
-		return []Finding{{Severity: "risk", Code: "no-status", Says: "The network service is not running on this device.", Fix: "Open the app and turn the private network on."}}
+		return []Finding{{Severity: "risk", Code: "no-status", Says: "The network service is not running on this device.", Fix: "Start the VPQN client on this device."}}
 	}
 	if st.BackendState != "Running" {
 		add("risk", "not-running", "", fmt.Sprintf("This device is not connected to your network (state %s).", st.BackendState),
-			"Sign in again from the app; if it keeps failing, check that the sign-in server is reachable.")
+			"Reconnect the client and check that your coordinator is reachable.")
 	}
 	for _, h := range st.Health {
 		add("warn", "health", "", h, "")
@@ -52,13 +52,13 @@ func Doctor(in DoctorInput) []Finding {
 		switch {
 		case !d.Online && d.LastSeen != nil:
 			add("info", "offline", d.Name, fmt.Sprintf("%s is offline, last seen %s ago.", d.Name, in.Now.Sub(*d.LastSeen).Round(time.Minute)),
-				fmt.Sprintf("Turn %s on and make sure the app or Tailscale is running on it.", d.Name))
+				fmt.Sprintf("Turn %s on and make sure VPQN or Tailscale is running on it.", d.Name))
 		case d.Online && d.ProbeError != "":
 			add("warn", "unreachable", d.Name, fmt.Sprintf("%s is online but did not answer: %s.", d.Name, d.ProbeError),
-				"The sharing rules may not allow this device to reach it, or its firewall drops the traffic. Check its group in the app.")
+				"The sharing rules may not allow this device to reach it, or its firewall drops the traffic. Check the group policy on your coordinator.")
 		case d.Path == "relay":
 			relayOnly++
-			add("info", "relayed", d.Name, fmt.Sprintf("%s is reached through our relay %s, not directly. It works, but it is slower.", d.Name, d.Relay),
+			add("info", "relayed", d.Name, fmt.Sprintf("%s is reached through your relay %s, not directly. It works, but it is slower.", d.Name, d.Relay),
 				"Allow outgoing UDP on this network (most home routers do); on strict networks this is expected.")
 		}
 		if d.KeyExpiry != nil {
@@ -71,7 +71,7 @@ func Doctor(in DoctorInput) []Finding {
 		}
 		if d.Online && d.Encryption == "classical" {
 			add("warn", "classical-encryption", d.Name, d.Name+" is encrypted, but not post-quantum: it runs an older network client.",
-				"Update the network client (or the app) on "+d.Name+"; current clients use a hybrid post-quantum handshake on their own.")
+				"Update the network client on "+d.Name+"; current clients use a hybrid post-quantum handshake on their own.")
 		}
 		if d.ExitNode && d.Kind != "home" && d.Kind != "exit" {
 			add("risk", "unexpected-exit-node", d.Name, d.Name+" offers to carry other devices' internet traffic (exit node) but is not a home device.",
@@ -82,7 +82,7 @@ func Doctor(in DoctorInput) []Finding {
 				"Only home devices should do this. Remove the routes or the device.")
 		}
 		if in.Known != nil && !in.Known[d.PublicKey] {
-			add("warn", "new-device", d.Name, d.Name+" joined your network since the last check.", "If you do not recognise it, remove it in the app.")
+			add("warn", "new-device", d.Name, d.Name+" joined your network since the last check.", "If you do not recognise it, remove it from your coordinator.")
 		}
 	}
 	if n := len(in.Devices) - 1; n > 0 && relayOnly == n {

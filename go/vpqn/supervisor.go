@@ -13,7 +13,7 @@ import (
 )
 
 // Health is the one-screen state of this node's connection, for the app's
-// badge and for bots. Paths that already exist keep working while the
+// badge and for API clients. Paths that already exist keep working while the
 // coordinator is down, so "control" being false alone is not unhealthy.
 type Health struct {
 	Healthy        bool       `json:"healthy"`

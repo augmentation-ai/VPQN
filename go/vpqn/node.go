@@ -48,12 +48,12 @@ var ErrControlMismatch = errors.New("vpqn: this device belongs to a different co
 // Config for one app instance joining the user's network.
 type Config struct {
 	Dir        string   // state: node key, event log, API token
-	ControlURL string   // our coordination server (headscale)
+	ControlURL string   // the operator’s coordinator (headscale)
 	AuthKey    string   // pre-auth key, or "" to sign in through the browser (OIDC)
 	Hostname   string   // name shown to the user
 	Tags       []string // e.g. tag:app
 	PQMode     PQMode
-	PQPort     int    // tailnet-only PQ TLS port (default 8443)
+	PQPort     int    // mesh-only PQ TLS port (default 8443)
 	APIAddr    string // local API, loopback only (default 127.0.0.1:0)
 	Ephemeral  bool
 	Logf       func(string, ...any)
@@ -691,7 +691,7 @@ func (n *Node) serveAPI() error {
 		line, _ := io.ReadAll(io.LimitReader(c, 512))
 		j(w, map[string]any{"pq": IsPQ(c.ConnectionState()), "handshake": Describe(c.ConnectionState()), "server_says": strings.TrimSpace(string(line))}, nil)
 	})
-	// Bots reach devices through this: a GET to a device on the network,
+	// Clients reach devices through this: a GET to a device on the network,
 	// subject to the network's sharing rules (the ACL is enforced by the peers).
 	mux.HandleFunc("POST /v1/fetch", func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(io.LimitReader(r.Body, 2048))

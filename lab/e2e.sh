@@ -45,20 +45,20 @@ for n in json.load(sys.stdin): print(' ', n['id'], n['given_name'], n.get('tags'
 check "stock Tailscale clients joined our server (3 online)" bash -c "$L hs nodes list -o json | python3 -c \"import json,sys;ns=json.load(sys.stdin);assert sum(1 for n in ns if n['given_name'] in ('owner-laptop','kid-phone','living-room-tv') and n.get('online'))==3\""
 check "test apps joined (3 app instances online)" bash -c "$L hs nodes list -o json | python3 -c \"import json,sys;ns=json.load(sys.stdin);assert sum(1 for n in ns if n['given_name'].startswith('app') and n.get('online'))==3\""
 
-show "what the bot on app-1 can reach (devices --probe)"
+show "what the client on app-1 can reach (devices --probe)"
 $A devices $A1 --probe > "$RUN/devices.json"
 python3 -c "import json;[print('  %-16s %-8s %-9s %-10s reachable=%s %s'%(d['name'],d['kind'],d['path'],d.get('endpoint','') if d['path']=='direct' else d.get('relay',''),d['reachable'],d.get('probe_error',''))) for d in json.load(open('$RUN/devices.json'))]"
 dev() { python3 -c "import json,sys;d={x['name']:x for x in json.load(open('$RUN/devices.json'))};x=d['$1'];sys.exit(0 if $2 else 1)"; }
-check "bot sees the TV and it is reachable" dev living-room-tv "x['reachable'] and x['kind']=='tv'"
-check "bot sees the owner's laptop and it is reachable" dev owner-laptop "x['reachable']"
+check "client sees the TV and it is reachable" dev living-room-tv "x['reachable'] and x['kind']=='tv'"
+check "client sees the owner's laptop and it is reachable" dev owner-laptop "x['reachable']"
 check "direct peer-to-peer path to the TV" dev living-room-tv "x['path']=='direct'"
-check "relay-forced app is reached through OUR relays (vpqn-lab or vpqn-lab-2)" dev app-relayed "x['path']=='relay' and x['relay'] in ('vpqn-lab','vpqn-lab-2') and x['reachable']"
-check "kid's phone is not reachable by the bot (no ACL rule)" bash -c "! python3 -c \"import json,sys;d={x['name']:x for x in json.load(open('$RUN/devices.json'))};sys.exit(0 if d.get('kid-phone',{}).get('reachable') else 1)\""
+check "relay-forced app is reached through the lab relays (vpqn-lab or vpqn-lab-2)" dev app-relayed "x['path']=='relay' and x['relay'] in ('vpqn-lab','vpqn-lab-2') and x['reachable']"
+check "kid's phone is not reachable by the client (no ACL rule)" bash -c "! python3 -c \"import json,sys;d={x['name']:x for x in json.load(open('$RUN/devices.json'))};sys.exit(0 if d.get('kid-phone',{}).get('reachable') else 1)\""
 
-show "bot fetches a service on the TV through the network"
+show "client fetches a service on the TV through the network"
 $A fetch $A1 http://100.64.0.3:18510/ | tee "$RUN/fetch.json" | sed 's/^/  /'
-check "bot fetched the TV's service" grep -q "hello from the lab service" "$RUN/fetch.json"
-check "bot cannot fetch from the kid's phone" bash -c "! $A fetch $A1 http://100.64.0.2:18510/"
+check "client fetched the TV's service" grep -q "hello from the lab service" "$RUN/fetch.json"
+check "client cannot fetch from the kid's phone" bash -c "! $A fetch $A1 http://100.64.0.2:18510/"
 
 show "post-quantum layer: app to app"
 ip2=$($L hs nodes list -o json | python3 -c "import json,sys;print([n['ip_addresses'][0] for n in json.load(sys.stdin) if n['given_name']=='app-2'][0])")
@@ -66,7 +66,7 @@ iprel=$($L hs nodes list -o json | python3 -c "import json,sys;print([n['ip_addr
 $A pqcheck $A1 "$ip2:8443" | tee "$RUN/pq.json" | sed 's/^/  /'
 check "app-to-app handshake is X25519MLKEM768 (PQ hybrid)" grep -q '"pq": true' "$RUN/pq.json"
 $A pqcheck $A1 "$iprel:8443" > "$RUN/pq-relay.json"
-check "PQ layer also works over our relay" grep -q '"pq": true' "$RUN/pq-relay.json"
+check "PQ layer also works over the lab relay" grep -q '"pq": true' "$RUN/pq-relay.json"
 
 show "post-quantum layer: stock device (owner-laptop, OpenSSL $(openssl version | cut -d' ' -f2)) to the app"
 curl -sk --http0.9 -m 8 --socks5-hostname 127.0.0.1:$((18601+OFF)) "https://$ip2:8443/" -o "$RUN/pq-stock.txt" 2>/dev/null; sed 's/^/  /' "$RUN/pq-stock.txt"
@@ -75,7 +75,7 @@ check "stock device gets PQ hybrid from the app" grep -q "X25519MLKEM768 (post-q
 check "classical-only client is refused (PQ required)" bash -c "curl -sk --http0.9 -m 8 --curves X25519 --socks5-hostname 127.0.0.1:$((18601+OFF)) https://$ip2:8443/; [ \$? -eq 35 ]"
 check "TV cannot reach the app's PQ port (ACL)" bash -c "! curl -sk --http0.9 -m 6 --socks5-hostname 127.0.0.1:$((18603+OFF)) https://$ip2:8443/"
 
-show "assistant layer: doctor on app-1"
+show "diagnostics: doctor on app-1"
 $A doctor $A1 | python3 -c "import json,sys;[print('  [%s] %s  %s -> %s'%(f['severity'],f['code'],f['says'],f.get('fix',''))) for f in json.load(sys.stdin)]"
 
 show "protective-watcher hook: tamper-evident event log"
@@ -86,8 +86,8 @@ cp "$log1" "$RUN/tampered.jsonl"; sed -i '1s/device-joined/device-left/' "$RUN/t
 $A verify-log "$RUN/tampered.jsonl" | sed 's/^/  /'
 check "edited log is detected" bash -c "! $A verify-log $RUN/tampered.jsonl"
 show "relay admission: a client the coordination server does not know"
-d0=$(grep -c upstream-deny "$RUN/logs/admit.log" 2>/dev/null); "$BIN/derpprobe-unknown" -port $((13340+OFF)) > "$RUN/probe.out" 2>&1; pr=$?; sed 's/^/  our relay: /' "$RUN/probe.out"
-check "our relay refuses an unknown node key" bash -c "[ $pr = 0 ] && grep -q '^refused' '$RUN/probe.out'"
+d0=$(grep -c upstream-deny "$RUN/logs/admit.log" 2>/dev/null); "$BIN/derpprobe-unknown" -port $((13340+OFF)) > "$RUN/probe.out" 2>&1; pr=$?; sed 's/^/  the lab relay: /' "$RUN/probe.out"
+check "the lab relay refuses an unknown node key" bash -c "[ $pr = 0 ] && grep -q '^refused' '$RUN/probe.out'"
 # Evidence of the admission decision itself, so a failed relay handshake cannot pass as a refusal.
 check "the refusal was the admission check's decision (upstream-deny in its log)" bash -c "[ \$(grep -c upstream-deny '$RUN/logs/admit.log') -gt ${d0:-0} ]"
 # Control: the same probe against a relay with no admission check must be admitted,
@@ -108,7 +108,7 @@ grep -E "device |--- " "$RUN/mobile-test.log" | sed 's/^/  /'; rm -f "$mk"
 check "mobile API joins, lists reachable devices, hides the kid's phone" grep -q -- "--- PASS: TestMobileAgainstLab" "$RUN/mobile-test.log"
 
 show "privacy: nothing goes to Tailscale Inc"
-check "relay map holds only our relays (regions 900, 901), no Tailscale Inc relays" bash -c "$L ts owner-laptop debug derp-map | python3 -c \"import json,sys;m=json.load(sys.stdin);assert sorted(m['Regions'])==['900','901'],m['Regions'].keys()\""
+check "relay map holds only the lab relays (regions 900, 901), no Tailscale Inc relays" bash -c "$L ts owner-laptop debug derp-map | python3 -c \"import json,sys;m=json.load(sys.stdin);assert sorted(m['Regions'])==['900','901'],m['Regions'].keys()\""
 
 echo; [ $fails -eq 0 ] && echo "E2E RESULT: PASS (all checks)" || echo "E2E RESULT: FAIL ($fails checks failed)"
 exit $fails

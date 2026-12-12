@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# vpqn lab: our coordination server (headscale), our relay
+# vpqn lab: local coordination server (headscale), lab relay
 # (derper, TLS), and stock Tailscale clients in userspace mode. No root, no TUN, no
 # host network changes. Everything lives under $RUN; "down" stops only our PIDs.
 set -euo pipefail
@@ -23,7 +23,7 @@ ports_free() { # refuse to start a lab whose shifted ports are taken (another la
   python3 - "$OFF" "$LAB" <<'PY'
 import re,socket,sys,glob
 off=int(sys.argv[1]); lab=sys.argv[2]
-skip={18510,8443}   # tailnet-only ports, never bound on the host
+skip={18510,8443}   # mesh-only ports, never bound on the host
 ports=set()
 for f in glob.glob(lab+"/*.sh")+glob.glob(lab+"/*.tmpl")+glob.glob(lab+"/*.yaml"):
     ports|={int(p) for p in re.findall(r"\b1[3-9][0-9]{3}\b",open(f).read())}
@@ -81,7 +81,7 @@ up() {
       -state "$RUN/enroll-state.json" -admit-urls "${ADMIT_URLS:-http://127.0.0.1:$((18096+OFF))}" -admit-secret-file "$RUN/secrets/admit"
   start linklab "$RUN/logs/linklab.log" "$BIN/linklab" -listen 127.0.0.1:$((18095+OFF)) -codes "$RUN/link-codes" \
       -enroll-url http://127.0.0.1:$((18090+OFF)) -enroll-secret-file "$RUN/secrets/enroll"
-  # A lab service on the host, shared on the tailnet by the TV and the kid's phone (port 18510).
+  # A lab service on the host, shared on the mesh by the TV and the kid's phone (port 18510).
   mkdir -p "$RUN/www"; echo "hello from the lab service" > "$RUN/www/index.html"
   start www "$RUN/logs/www.log" python3 -m http.server $((18500+OFF)) --bind 127.0.0.1 --directory "$RUN/www"
   for n in living-room-tv kid-phone; do ts "$n" serve --bg --tcp 18510 tcp://127.0.0.1:$((18500+OFF)) >/dev/null; done

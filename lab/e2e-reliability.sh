@@ -51,7 +51,7 @@ IPD=$(ipof r-direct); IPR=$(ipof r-relayed)
 
 show "R1 baseline"
 check "R1 direct peer reachable (PQ)" wait_for 30 reach r-client "$IPD"
-check "R1 relayed peer reachable through our relay (PQ)" wait_for 30 reach r-client "$IPR"
+check "R1 relayed peer reachable through the lab relay (PQ)" wait_for 30 reach r-client "$IPR"
 check "R1 WireGuard session to the direct peer is hybrid post-quantum" wait_for 15 dev r-client r-direct "x['encryption']=='post-quantum'"
 check "R1 WireGuard session to the relayed peer is hybrid post-quantum" wait_for 15 dev r-client r-relayed "x['encryption']=='post-quantum' and x['path']=='relay'"
 check "R1 health: healthy, homed on a relay, coordinator connected" health r-client "h['healthy'] and h['home_relay']!='' and h['control_connected']"

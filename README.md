@@ -6,59 +6,85 @@
 [![Go](https://img.shields.io/badge/go-1.27.5-00add8.svg)](go/go.mod)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Android-1f6feb.svg)](https://github.com/augmentation-ai/VPQN/releases/tag/v0.1.1)
 
-A private, self-hosted device network with post-quantum encryption on every link. You run the coordinator and the
-relays yourself; no third party sees your traffic or your device list. Run it standalone on Linux, Windows, macOS, or
-embed it directly into an Android app.
+**Run your own Tailscale-compatible post-quantum mesh with no middleman.** You operate the coordinator, the relays and the clients.
 
-> **Companion open-source project:** Pair VPQN with [**augmem**](https://github.com/augmentation-ai/augmem) — our single-binary local-first Rust
-> long-term memory engine for AI agents, published by [Augmentation AI](https://augmentationai.com) in the same
-> GitHub organization.
+VPQN adds hybrid post-quantum TLS between VPQN peers. Stock Tailscale clients can join the same network over WireGuard. See [protocol details](DESIGN.md) and [lab results](BUILD-LOG.md).
 
-> **Status (`v0.1.1`):** pre-external-audit, lab-proven release (see `BUILD-LOG.md`). Every bug class found during
-> development and multi-model security review is enforced automatically by `scripts/preship.sh`. Do not rely on `v0.1.1`
-> for life-safety or regulated workloads until an independent external security audit is completed.
+**v0.1.1 is awaiting an independent security audit.** See [SECURITY.md](SECURITY.md) before deployment.
 
-## 60-Second 1-Line Quick Install (Linux `x86_64`)
+## Linux quickstart
+
+Use two Linux x86_64 clients. Replace all example domains and addresses with your own.
+
+1. **Start your coordinator.** Follow the [Headscale setup](SELFHOST.md#2-configure-the-coordinator-headscale). Set your HTTPS URL, point the relay map at your servers and leave upstream relay URLs empty.
+2. **Start your relay.** Run [derper and vpqn-admit](SELFHOST.md#3-deploy-a-fail-closed-relay-derper--vpqn-admit) on the relay host. Configure your own hostname, certificate and coordinator verification URL. Use only the regions you operate in the map.
+3. **Join two clients.** Install the CLI below on both machines. Create a separate single-use key for each client on your coordinator just before joining. Follow [Join both clients](#join-both-clients) and leave each process running.
+4. **Verify the connection.** Run [the peer check](#verify-a-hybrid-handshake-over-a-relay) from a second terminal. Check the negotiated protocol and path separately.
+
+### Install
+
+Use Bash on x86_64 Linux with curl, tar, gzip, sha256sum and cmp. If needed, install prerequisites as root on Debian or Ubuntu.
 
 ```bash
-mkdir -p ~/.vpqn && cd ~/.vpqn && curl -fLO https://github.com/augmentation-ai/VPQN/releases/download/v0.1.1/vpqn-v0.1.1-x86_64-unknown-linux-gnu.tar.gz && curl -fLO https://github.com/augmentation-ai/VPQN/releases/download/v0.1.1/SHA256SUMS && sha256sum -c --ignore-missing SHA256SUMS && tar -xzf vpqn-v0.1.1-x86_64-unknown-linux-gnu.tar.gz && ./vpqn-v0.1.1-x86_64-unknown-linux-gnu/vpqn --help
+apt-get update && apt-get install -y --no-install-recommends ca-certificates curl tar gzip diffutils
 ```
 
-- **Windows PC / macOS / Android (`.aar`) / Stock Tailscale:** copy-paste commands in **[INSTALL.md](INSTALL.md)** (`Get-FileHash -Algorithm SHA256` on PowerShell, `shasum -a 256` on macOS, Gradle `.aar` for Android).
-- **Pairing with AI Agents (1-line MCP memory):** pair VPQN's private post-quantum mesh with [**augmem**](https://github.com/augmentation-ai/augmem) (`14.7 MB` native Rust binary, `0 MB` idle RAM, `1 ms` opens, `8–25 MiB` active RAM, `~37 ms` exact scan at `1.03M x 384`, zero LLM calls in memory/retrieval):
-  ```bash
-  claude mcp add augmem -- ~/.augmem/augmem --mcp --store ~/.augmem/memory.store
-  # Also works 1-line in Codex CLI (`codex mcp add`), Gemini CLI (`gemini mcp add`), Cursor, and Windsurf
-  ```
+As your regular user, download the Linux archive from the [GitHub release](https://github.com/augmentation-ai/VPQN/releases/tag/v0.1.1), check the archive against [SHA256SUMS](https://github.com/augmentation-ai/VPQN/releases/download/v0.1.1/SHA256SUMS) and install the CLI.
+
+```bash
+(mkdir -p "$HOME/.vpqn" && cd "$HOME/.vpqn" && base=https://github.com/augmentation-ai/VPQN/releases/download/v0.1.1 && pkg=vpqn-v0.1.1-x86_64-unknown-linux-gnu && curl -fsSLO "$base/$pkg.tar.gz" && curl -fsSLO "$base/SHA256SUMS" && grep -F "  $pkg.tar.gz" SHA256SUMS | sha256sum -c - && tar -xzf "$pkg.tar.gz" && install -Dm755 "$pkg/vpqn" "$HOME/.local/bin/vpqn")
+```
+
+### Try it
+
+List the available commands without joining a network.
+
+```bash
+"$HOME/.local/bin/vpqn" --help
+```
+
+### Check the evidence
+
+Recheck the downloaded archive and compare the installed executable with its contents.
+
+```bash
+(cd "$HOME/.vpqn" && grep -F '  vpqn-v0.1.1-x86_64-unknown-linux-gnu.tar.gz' SHA256SUMS | sha256sum -c - && tar -xOf vpqn-v0.1.1-x86_64-unknown-linux-gnu.tar.gz vpqn-v0.1.1-x86_64-unknown-linux-gnu/vpqn | cmp - "$HOME/.local/bin/vpqn")
+```
+
+### Join both clients
+
+On each client, set `CONTROL_URL` to your coordinator’s HTTPS URL and `NODE_NAME` to a distinct name such as `client-a` or `client-b`. Use a private `join-key.txt` file with mode `0600` for that device. See [client setup](INSTALL.md) for other platforms.
+
+```bash
+install -d -m 700 "$HOME/.local/share/vpqn" && "$HOME/.local/bin/vpqn" up --dir "$HOME/.local/share/vpqn" --control "${CONTROL_URL:?Set your coordinator URL}" --authkey-file ./join-key.txt --hostname "${NODE_NAME:?Set a unique client name}" --pq require
+```
+
+### Verify a hybrid handshake over a relay
+
+On client A, set `PEER` to client B’s mesh IPv4 address. Run the following in a second terminal. For a relay test, use a pair with a known relayed path as in the [two-region lab](lab/e2e.sh).
+
+```bash
+"$HOME/.local/bin/vpqn" devices --dir "$HOME/.local/share/vpqn" --probe && "$HOME/.local/bin/vpqn" pqcheck --dir "$HOME/.local/share/vpqn" "${PEER:?Set PEER to your relayed peer address}:8443"
+```
+
+Confirm `"pq": true` and `X25519MLKEM768` in the handshake response. For the relay test, also confirm `"path": "relay"` for client B and check the relay region. A direct path does not demonstrate relay traversal. See the [lab checks](lab/e2e.sh) and [setup guide for additional platforms](INSTALL.md).
 
 ## Scale & Security Posture
 
 | Property | Measured / Verified Behavior |
 |---|---|
-| **Post-quantum transport** | Hybrid `ML-KEM-768 + X25519` WireGuard + `X25519MLKEM768` post-quantum TLS (`--pq require`) |
+| **Post-quantum transport** | Hybrid `ML-KEM-768 + X25519` WireGuard on compatible clients and `X25519MLKEM768` post-quantum TLS (`--pq require`) |
 | **Relay admission** | Self-hosted `derper` + fail-closed `vpqn-admit` cache survives coordinator outages while refusing revoked keys |
-| **Zero third-party relays** | 100% self-hosted (`headscale` + your own relays); no third party sees traffic or device lists |
+| **Zero third-party relays** | Configure Headscale with your own DERP map and no upstream relay URLs |
 | **Embeddable runtime** | User-space `tsnet` CLI (`vpqn`) + Android `vpqn-v0.1.1.aar` — no root VPN driver required |
 | **Release gate** | `scripts/preship.sh --root` (`go vet`, full `go test`, standalone boundary, bound `.aar` parity) |
-
-## Built Into Connector Apps (Zero User Setup) vs. Developer & Self-Hosted Use
-
-VPQN is designed to disappear inside connector apps so end users never have to think about VPNs or networking:
-
-- **End users (zero setup):** When VPQN is embedded inside a product's connector apps — such as Augmentation AI's
-  Android and PC connector apps using `vpqn.aar` + the `vpqn` sidecar and `linknet.Handler` — **users never download,
-  install, or configure VPQN**. Signing into the connector app automatically enrolls and links their devices on their
-  private post-quantum network, and unlinking removes the node cleanly.
-- **Developers & self-hosters (reference below):** The prebuilt CLI binaries, **[INSTALL.md](INSTALL.md)**, and
-  **[SELFHOST.md](SELFHOST.md)** below are the **Developer Embed & Standalone Self-Host Reference** for engineers
-  embedding VPQN into their own apps or running their own coordinator and relays.
 
 ## Why VPQN
 
 - **Your server, your relays.** Stock [headscale](https://github.com/juanfont/headscale) coordination server plus your
   own `derper` relays guarded by `vpqn-admit` (fail-closed admission cache that stays up through coordinator outages
   while continuing to refuse strangers and revoked keys). Zero third-party relays.
-- **Post-quantum encryption on every link.**
+- **Check post-quantum negotiation per peer.**
   - Live WireGuard post-quantum verification badge (hybrid `ML-KEM-768 + X25519` on current clients).
   - Post-quantum TLS (`X25519MLKEM768`) between VPQN devices, with classical fallback disabled via `--pq require`.
 - **Stock Tailscale clients join out of the box.** Phones, TVs, and workstations already running the stock Tailscale
@@ -88,34 +114,6 @@ VPQN is designed to disappear inside connector apps so end users never have to t
 | **Android (`arm64-v8a`, `x86_64`)** | `vpqn-v0.1.1.aar` | `gomobile` library built by `android-aar.sh` (`arm64-v8a` and `x86_64`), tested on real Android hardware |
 | **Stock Tailscale clients** | Standard Tailscale app / CLI | Joins any VPQN coordinator with `--login-server=https://coord.example.com` |
 
-## 60-Second Quick Start (Linux)
-
-Download the prebuilt archive, verify its SHA-256 checksum, and join your coordinator (see **[INSTALL.md](INSTALL.md)**
-for Windows PowerShell, macOS, Android Gradle, and stock Tailscale instructions):
-
-```bash
-mkdir -p vpqn-v0.1.1 && cd vpqn-v0.1.1
-curl -fLO https://github.com/augmentation-ai/VPQN/releases/download/v0.1.1/vpqn-v0.1.1-x86_64-unknown-linux-gnu.tar.gz
-curl -fLO https://github.com/augmentation-ai/VPQN/releases/download/v0.1.1/SHA256SUMS
-sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf vpqn-v0.1.1-x86_64-unknown-linux-gnu.tar.gz
-cd vpqn-v0.1.1-x86_64-unknown-linux-gnu
-
-# Join your coordinator with post-quantum TLS required
-./vpqn up --dir ~/.local/share/vpqn \
-          --control https://coord.example.com \
-          --authkey-file ./join-key.txt \
-          --hostname laptop \
-          --pq require
-
-# Inspect peers, health, diagnostics, and optional exit nodes (off by default)
-./vpqn devices    --dir ~/.local/share/vpqn
-./vpqn health     --dir ~/.local/share/vpqn
-./vpqn doctor     --dir ~/.local/share/vpqn
-./vpqn exit-nodes --dir ~/.local/share/vpqn
-./vpqn exit-node  --dir ~/.local/share/vpqn home-pc   # omit name to turn off
-```
-
 ## Build Into Your App
 
 - **Desktop / Server:** run the `vpqn` binary as a local sidecar and talk to its authenticated loopback API (`api.addr`
@@ -129,7 +127,7 @@ The core has zero product coupling (`scripts/preship.sh` enforces the `standalon
 ## Tests & Pre-Ship Gate
 
 ```bash
-cd go && go vet ./... && go test ./... -count=1    # unit tests
+(cd go && go vet ./... && go test ./... -count=1)    # unit tests
 lab/lab.sh up && lab/e2e.sh                        # rootless lab: coordinator, relay, 3 stock clients
 lab/e2e-step0.sh                                   # device link = network join (fresh lab)
 lab/e2e-step1.sh                                   # relay admission cache through coordinator outage
@@ -151,6 +149,3 @@ as well. See `LICENSING.md`.
 Third-party code retains its own licenses (`THIRD_PARTY_NOTICES.md`). `headscale` and the Tailscale clients are
 BSD-3-Clause and are installed separately. Contributions are welcome under the Contributor License Agreement
 (`CONTRIBUTING.md`, `CLA.md`) and the code of conduct (`CODE_OF_CONDUCT.md`). Security issues: `SECURITY.md`.
-
-VPQN is built and maintained by [Augmentation AI](https://augmentationai.com) (see also our companion open-source
-local-first memory engine, [**augmem**](https://github.com/augmentation-ai/augmem), published in the same GitHub organization).

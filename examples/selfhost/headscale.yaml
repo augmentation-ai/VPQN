@@ -36,7 +36,7 @@ log:
   level: info
   format: json
 policy:
-  mode: database                # groups and sharing rules edited from the app; file seed: policy.hujson
+  mode: database                # groups and sharing rules managed by your coordinator
 dns:
   magic_dns: true
   base_domain: devices.example.net   # must differ from server_url's domain

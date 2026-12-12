@@ -11,7 +11,7 @@
     "tag:home":    ["group:owners"],   // NAS, printers, home servers
     "tag:tv":      ["group:owners"],   // TVs and streaming boxes
     "tag:team":    ["group:owners"],   // team services
-    "tag:app": ["group:owners"],   // app instances that embed vpqn (bots live here)
+    "tag:app": ["group:owners"],   // app instances that embed vpqn
     "tag:exit":    ["group:owners"],   // the owner's own exit nodes (home internet for travel)
   },
   // Exit nodes the owner tagged are approved without a manual step.
@@ -25,7 +25,7 @@
     {"action": "accept", "src": ["group:family"], "dst": ["tag:home:*", "tag:tv:*"]},
     // Team reaches team services only.
     {"action": "accept", "src": ["group:team"], "dst": ["tag:team:*"]},
-    // The owner's app instances (bots) reach home, TV and team services and the owner's devices.
+    // The owner's app instances reach home, TV and team services and the owner's devices.
     {"action": "accept", "src": ["tag:app"], "dst": ["tag:home:*", "tag:tv:*", "tag:team:*", "group:owners:*"]},
     // The owner's devices reach the app instances' PQ port.
     {"action": "accept", "src": ["group:owners"], "dst": ["tag:app:8443"]},

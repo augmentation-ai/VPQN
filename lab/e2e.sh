@@ -10,7 +10,7 @@ OFF="${VPQN_PORT_OFFSET:-0}"   # shift every lab port so several labs can run si
 L="$LAB/lab.sh"
 GO="${GO:-go}"
 export GOTOOLCHAIN="${GOTOOLCHAIN:-local}"
-[ -x "$GO" ] || { echo "FAIL  no Go 1.27.4 toolchain (set GO=/path/to/go)"; exit 1; }
+[ -x "$GO" ] || { echo "FAIL  no Go 1.27.5 toolchain (set GO=/path/to/go)"; exit 1; }
 fails=0
 check() { local name="$1"; shift; if "$@" >/dev/null 2>&1; then echo "PASS  $name"; else echo "FAIL  $name"; fails=$((fails+1)); fi; }
 show() { echo "----- $*"; }

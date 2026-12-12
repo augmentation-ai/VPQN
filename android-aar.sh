@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds vpqn.aar (Android library) from go/mobile with gomobile.
 # x/mobile is added in a scratch copy so the repo's go.mod stays pinned to
-# Tailscale's dependency versions. Needs: Go 1.27.4, JDK 17, Android SDK + NDK.
+# Tailscale's dependency versions. Needs: Go 1.27.5, JDK 17, Android SDK + NDK.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="${1:-$PWD/vpqn.aar}"

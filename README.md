@@ -3,7 +3,7 @@
 [![CI](https://github.com/augmentation-ai/VPQN/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/augmentation-ai/VPQN/actions/workflows/ci.yml)
 [![Release: v0.1.1](https://img.shields.io/badge/release-v0.1.1-2ea043.svg)](https://github.com/augmentation-ai/VPQN/releases/tag/v0.1.1)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
-[![Go](https://img.shields.io/badge/go-1.27.4-00add8.svg)](go/go.mod)
+[![Go](https://img.shields.io/badge/go-1.27.5-00add8.svg)](go/go.mod)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Android-1f6feb.svg)](https://github.com/augmentation-ai/VPQN/releases/tag/v0.1.1)
 
 A private, self-hosted device network with post-quantum encryption on every link. You run the coordinator and the

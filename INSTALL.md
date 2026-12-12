@@ -230,7 +230,7 @@ alternate server** during sign-in) -> enter `https://coord.example.com`.
 
 ## Building From Source
 
-Requires **Go 1.27.4+**:
+Requires **Go 1.27.5+**:
 
 ```bash
 git clone https://github.com/augmentation-ai/VPQN.git

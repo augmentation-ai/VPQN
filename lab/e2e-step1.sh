@@ -31,7 +31,7 @@ through_relay() { local s=$SECONDS; timeout 8 "$BIN/vpqn" pqcheck --dir "$RUN/st
 admitted_log() { grep -c "$1" "$RUN/logs/admit.log"; }
 
 show "baseline: coordination server up"
-check "relayed device reachable through our relay (PQ)" wait_for 30 through_relay
+check "relayed device reachable through the lab relay (PQ)" wait_for 30 through_relay
 "$BIN/vpqn" devices --dir "$RUN/step1/s1-client" --probe > "$RUN/step1-devices.json"
 python3 -c "import json;[print('  s1-client sees %-12s path=%s relay=%s'%(d['name'],d['path'],d.get('relay',''))) for d in json.load(open('$RUN/step1-devices.json')) if d['name']=='s1-relayed']"
 check "it really is on the relay path" python3 -c "import json,sys;d=[x for x in json.load(open('$RUN/step1-devices.json')) if x['name']=='s1-relayed'][0];sys.exit(0 if d['path']=='relay' else 1)"

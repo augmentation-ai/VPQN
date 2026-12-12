@@ -17,13 +17,15 @@ All release archives are published at `https://github.com/augmentation-ai/VPQN/r
 mkdir -p ~/vpqn-v0.1.1 && cd ~/vpqn-v0.1.1
 curl -fLO https://github.com/augmentation-ai/VPQN/releases/download/v0.1.1/vpqn-v0.1.1-x86_64-unknown-linux-gnu.tar.gz
 curl -fLO https://github.com/augmentation-ai/VPQN/releases/download/v0.1.1/SHA256SUMS
-sha256sum -c --ignore-missing SHA256SUMS
+grep -F '  vpqn-v0.1.1-x86_64-unknown-linux-gnu.tar.gz' SHA256SUMS | sha256sum -c -
 tar -xzf vpqn-v0.1.1-x86_64-unknown-linux-gnu.tar.gz
 ```
 
-2. Optional: install the binaries onto your `PATH`:
+2. Install the CLI for the commands below:
 
 ```bash
+mkdir -p "$HOME/.local/bin"
+export PATH="$HOME/.local/bin:$PATH"
 install -m 0755 vpqn-v0.1.1-x86_64-unknown-linux-gnu/vpqn ~/.local/bin/vpqn
 vpqn --help
 ```

@@ -1,14 +1,13 @@
 # vpqn design (public)
 
 ## 1. Goals
-1. **A private network for a person's own devices, with as little setup as possible.** A device joins as part of
-   something the user already does (signing in, or linking the device to an app), and then it simply stays connected.
+1. **Operate your own network.** Join clients to your coordinator with individual keys or your own enrolment service.
 2. **Works with stock clients.** Any Tailscale client can join (WireGuard). Devices that run vpqn also get
    post-quantum TLS on top.
 3. **Self-hostable end to end.** You can run the coordinator, the relays and enrolment yourself. Nothing phones home,
    there are no third-party relays, and client logging to third parties is off.
 4. **Product-agnostic core.** Any app can embed it: a desktop sidecar, an Android library, or the enrolment handler.
-   Product integrations (branding, the app's link flow, billing) live outside this repository.
+   You supply the identity provider and device-link flow if your application needs them.
 5. **Resilient.** It keeps working when the coordinator is down, when the network changes, and when a relay
    restarts.
 6. **Lawful.** There are no features designed to hide unlawful activity or to evade a specific court order. Operators
@@ -40,11 +39,11 @@
   - `--pq require` refuses classical-only peers. `--pq prefer` allows a classical fallback.
   - The devices view shows a **verified** PQ badge only after a successful handshake check (`pqcheck`). The badge is
     never assumed.
-  - Stock clients get WireGuard only, and are labelled "encrypted (classical)".
+  - Stock clients use WireGuard. Check the negotiated session separately from VPQN’s application TLS.
 - **Planned for server-to-server links:** Rosenpass (post-quantum PSK rotation for WireGuard).
 
 ## 4. Enrolment
-- **The user never sees a key.** An app that has already verified the user calls `vpqn-enroll` over an
+- **Optional application enrolment.** An app that has already verified the user calls `vpqn-enroll` over an
   authenticated service-to-service channel. `vpqn-enroll` answers with a **single-use, short-lived** pre-auth key
   bound to that user. The client joins with it and throws it away.
   - Enroll is rate-limited per account.

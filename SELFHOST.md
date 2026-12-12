@@ -56,7 +56,7 @@ regions:
         derpport: 443
 ```
 
-3. Start `headscale` and create a user + single-use pre-auth key for your first device.
+3. Start `headscale` and create a user. Once your relay is ready, run the final command separately for each client just before joining.
    `--user` is the numeric user id from `headscale users list`, not the username. On a new server the first user is `1`:
 
 ```bash
@@ -85,7 +85,7 @@ sudo cp examples/selfhost/derper.service /etc/systemd/system/
 2. Edit the copied units. Point `vpqn-admit`'s `-upstream` at your coordinator's verify URL
    (`https://coord.example.com/verify`). Headscale answers `POST /verify` with no API key. Create
    `/etc/vpqn-admit/revoke.secret` yourself (mode `0600`); that file is the bearer for `vpqn-admit`'s
-   `/v1/revoke`, not a Headscale API key. Set `derper`'s `-hostname` to `relay1.example.net`. The example
+   `/v1/revoke`, not a Headscale API key. Set `RELAY_HOSTNAME` in `/etc/default/vpqn-relay` to your relay’s DNS name. The example
    already points `-verify-client-url` at `vpqn-admit`'s loopback endpoint and passes `-verify-client-url-fail-open=false`.
 
 3. Enable and start both services:

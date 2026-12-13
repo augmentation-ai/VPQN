@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">VPQN Mesh</string>
+    <string name="vpn_service_label">VPQN Post-Quantum Tunnel</string>
+    <string name="hint_control_url">https://vpn.example.com</string>
+    <string name="hint_auth_key">tskey-auth-example-replace-me</string>
+    <string name="hint_device_name">android-phone</string>
+    <string name="hint_split_dns_ip">100.64.0.10 (optional)</string>
+    <string name="hint_search_domain">mesh.example (optional)</string>
+    <string name="hint_dot_sni">dns.mesh.example (optional DoT SNI)</string>
+</resources>

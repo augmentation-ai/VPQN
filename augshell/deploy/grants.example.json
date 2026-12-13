@@ -1,0 +1,20 @@
+[
+  {
+    "name": "node-server-01-daemon",
+    "token_file": "/etc/augshell/vault-server.token",
+    "caller_node_id": "node-server-01",
+    "mint_node_ids": ["node-server-01"],
+    "scopes": ["exec.readonly"],
+    "max_ttl_seconds": 600
+  },
+  {
+    "name": "node-server-01-operator",
+    "token_file": "/etc/augshell/vault-operator.token",
+    "caller_node_id": "node-workstation-01",
+    "mint_node_ids": ["node-workstation-01"],
+    "principals": ["operator"],
+    "target_node_ids": ["node-server-01"],
+    "scopes": ["exec.readonly", "fs.read", "svc.status"],
+    "max_ttl_seconds": 600
+  }
+]

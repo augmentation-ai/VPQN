@@ -8,5 +8,9 @@ trap 'rm -rf "$tmp"' EXIT
 git clone -q --no-checkout "$root" "$tmp/r"
 git -C "$tmp/r" checkout -q --detach "$rev"
 cd "$tmp/r/go"
-go build ./... && go vet ./...
+go build ./... || exit $?
+go vet ./... || exit $?
+cd "$tmp/r/augshell"
+go build ./... || exit $?
+go vet ./... || exit $?
 echo "clone-check: PASS (${rev:0:7})"

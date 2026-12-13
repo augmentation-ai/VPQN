@@ -1,0 +1,27 @@
+{
+  "_comment": "SPDX-License-Identifier: AGPL-3.0-or-later - Replace 127.0.0.1 with each peer's VPQN 100.64.0.0/10 overlay IPv4 before installing as /etc/augshell/fleet.json (mode 0600).",
+  "version": 1,
+  "peers": [
+    {
+      "name": "node-server-01",
+      "node_id": "node-server-01",
+      "addr": "127.0.0.1:8443",
+      "role": "server",
+      "allowed_scopes": ["exec.readonly", "fs.read", "fs.put", "svc.status", "deploy.bundle"]
+    },
+    {
+      "name": "node-workstation-01",
+      "node_id": "node-workstation-01",
+      "addr": "127.0.0.1:8444",
+      "role": "workstation",
+      "allowed_scopes": ["exec.readonly", "fs.read", "fs.put", "svc.status", "adb.logcat", "adb.dumpsys", "adb.install", "adb.shell"]
+    },
+    {
+      "name": "node-client-01",
+      "node_id": "node-client-01",
+      "addr": "127.0.0.1:8445",
+      "role": "client",
+      "allowed_scopes": ["exec.readonly", "fs.read", "svc.status"]
+    }
+  ]
+}

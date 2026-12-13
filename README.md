@@ -77,7 +77,19 @@ Confirm `"pq": true` and `X25519MLKEM768` in the handshake response. For the rel
 | **Relay admission** | Self-hosted `derper` + fail-closed `vpqn-admit` cache survives coordinator outages while refusing revoked keys |
 | **Zero third-party relays** | Configure Headscale with your own DERP map and no upstream relay URLs |
 | **Embeddable runtime** | User-space `tsnet` CLI (`vpqn`) + Android `vpqn-v0.1.1.aar` — no root VPN driver required |
+| **Post-quantum remote execution (`augshell/`)** | Pure Go `1.27.4` stdlib (`0` third-party deps): `X25519MLKEM768` mTLS, `AF_UNIX` `SO_PEERCRED` 10-min auto-rotating ephemeral certs, capability scopes + hardware biometric step-up, SHA-256 hash-chained audit log |
 | **Release gate** | `scripts/preship.sh --root` (`go vet`, full `go test`, standalone boundary, bound `.aar` parity) |
+
+## AugShell: Post-Quantum mTLS Remote Shell & File Transfer (`augshell/`)
+
+VPQN includes [AugShell](augshell/README.md) (`augshell/`), a zero-dependency Go `1.27.4` stdlib sub-package designed to run side-by-side with OpenSSH over VPQN peer identities (while keeping OpenSSH intact on port `22` as an independent break-glass path):
+
+- **Post-quantum `X25519MLKEM768` mTLS (`pkg/pq`, `pkg/proto`):** Mandatory TLS 1.3 (`crypto/tls` + FIPS 203 `crypto/mlkem`) bound to VPQN overlay peers (`100.64.0.0/10` or loopback self-test) with classical fallback disabled and non-SSH/ADB ports (`8443` instead of `22` or `5555`).
+- **`SO_PEERCRED`-verified ephemeral certs with 10-minute auto-rotation (`pkg/vault`, `pkg/cert`):** `augsh` and `augshelld` obtain short-lived X.509 leaf certificates from a local `0600` `AF_UNIX` vault broker verified on every connection with kernel `SO_PEERCRED` + socket ownership checks; `AutoRotator` refreshes certificates every 10 minutes with zero dropped connections.
+- **Least-privilege capabilities, biometric step-up & tamper-evident audit (`pkg/capability`, `pkg/biometric`, `pkg/audit`):** Read-only scopes (`exec.readonly`, `fs.read`, `svc.status`) rotate automatically while privileged mutations (`fs.put`, `deploy.bundle`, `adb.install`, `exec.privileged`) require a `<= 60s` replay-protected Ed25519 biometric/hardware assertion pinned to the exact command or BLAKE3-256 payload digest. Every allow/deny event appends to an immutable SHA-256 hash-chained JSONL log (`augsh audit-verify`).
+- **Dual-licensed, zero external dependencies:** Nested module [augshell/go.mod](augshell/go.mod) depends solely on the Go `1.27.4` standard library and ships under the same Dual License (`AGPL-3.0-or-later` + Commercial License; see [augshell/LICENSING.md](augshell/LICENSING.md) and [LICENSING.md](LICENSING.md)).
+
+See **[docs/AUGSHELL.md](docs/AUGSHELL.md)** and **[augshell/deploy/](augshell/deploy/)** for hardened systemd/vault templates and Linux firewall/`ts-input` coexistence setup.
 
 ## Why VPQN
 
@@ -99,7 +111,8 @@ Confirm `"pq": true` and `X25519MLKEM768` in the handshake response. For the rel
 | Guide | What it covers |
 |---|---|
 | **[INSTALL.md](INSTALL.md)** | Copy-paste download, SHA-256 verification, install, and quick-start for **Linux**, **Windows PC**, **macOS**, **Android (`.aar`)**, and **stock Tailscale clients** |
-| **[SELFHOST.md](SELFHOST.md)** | Step-by-step self-hosting for your coordinator (`headscale`), fail-closed relays (`derper` + `vpqn-admit`), `vpqn-enroll`, firewall ports, and `vpqn doctor` checks |
+| **[SELFHOST.md](SELFHOST.md)** | Step-by-step self-hosting for your coordinator (`headscale`), fail-closed relays (`derper` + `vpqn-admit`), `vpqn-enroll`, firewall ports, Linux `ts-input` coexistence, and `vpqn doctor` checks |
+| **[docs/AUGSHELL.md](docs/AUGSHELL.md)** | Hardened deployment for AugShell (`augshell/`): `X25519MLKEM768` mTLS, `SO_PEERCRED` 10-min auto-rotating ephemeral certs, tamper-evident audit verification, and Linux firewall templates |
 | **[DESIGN.md](DESIGN.md)** | Architecture, threat model, PQ TLS & WireGuard verification, and roadmap |
 | **[BUILD-LOG.md](BUILD-LOG.md)** | Lab proofs, reliability runs, and real-phone test receipts |
 | **[SECURITY.md](SECURITY.md)** | Private vulnerability reporting and security assumptions |
@@ -128,6 +141,7 @@ The core has zero product coupling (`scripts/preship.sh` enforces the `standalon
 
 ```bash
 (cd go && go vet ./... && go test ./... -count=1)    # unit tests
+(cd augshell && go vet ./... && go test -race -count=1 ./... && CGO_ENABLED=0 go build ./cmd/augsh ./cmd/augshelld ./cmd/augsh-ops)
 lab/lab.sh up && lab/e2e.sh                        # rootless lab: coordinator, relay, 3 stock clients
 lab/e2e-step0.sh                                   # device link = network join (fresh lab)
 lab/e2e-step1.sh                                   # relay admission cache through coordinator outage

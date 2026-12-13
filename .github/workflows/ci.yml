@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -12,13 +16,17 @@ jobs:
   test:
     name: Go test, race, and gate self-tests
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go/go.mod
+          cache: false
       - name: Vet and unit tests
         working-directory: go
         run: |
@@ -47,6 +55,8 @@ jobs:
   cross-build:
     name: Cross-platform build check
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -67,18 +77,24 @@ jobs:
             goarch: amd64
             ext: ""
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go/go.mod
+          cache: false
       - name: Build vpqn, vpqn-admit, vpqn-enroll (${{ matrix.goos }}/${{ matrix.goarch }})
         working-directory: go
+        shell: bash
         env:
           CGO_ENABLED: "0"
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
+          MATRIX_EXT: ${{ matrix.ext }}
         run: |
+          set -euo pipefail
           mkdir -p ../dist
-          go build -trimpath -ldflags="-s -w -buildid=" -o "../dist/vpqn${{ matrix.ext }}" ./cmd/vpqn
-          go build -trimpath -ldflags="-s -w -buildid=" -o "../dist/vpqn-admit${{ matrix.ext }}" ./cmd/vpqn-admit
-          go build -trimpath -ldflags="-s -w -buildid=" -o "../dist/vpqn-enroll${{ matrix.ext }}" ./cmd/vpqn-enroll
+          go build -trimpath -ldflags="-s -w -buildid=" -o "../dist/vpqn${MATRIX_EXT}" ./cmd/vpqn
+          go build -trimpath -ldflags="-s -w -buildid=" -o "../dist/vpqn-admit${MATRIX_EXT}" ./cmd/vpqn-admit
+          go build -trimpath -ldflags="-s -w -buildid=" -o "../dist/vpqn-enroll${MATRIX_EXT}" ./cmd/vpqn-enroll

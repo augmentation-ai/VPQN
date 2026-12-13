@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Generic Linux firewall & ts-input coexistence template for running VPQN (userspace/tun)
+# alongside an existing tailscale0 ts-input chain and augshelld (port 8443).
+# Dry-run by default; pass --apply --peer-ip <100.64.x.y> (can repeat) after reviewing rules.
+set -euo pipefail
+
+DRY_RUN=1
+VPQN_IF="${VPQN_IF:-vpqn0}"
+TAILSCALE_IF="${TAILSCALE_IF:-tailscale0}"
+AUGSHELL_PORT="${AUGSHELL_PORT:-8443}"
+PEERS=()
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --apply) DRY_RUN=0; shift ;;
+    --vpqn-if) [ $# -ge 2 ] || { echo "ERROR: --vpqn-if requires arg" >&2; exit 2; }; VPQN_IF="$2"; shift 2 ;;
+    --tailscale-if) [ $# -ge 2 ] || { echo "ERROR: --tailscale-if requires arg" >&2; exit 2; }; TAILSCALE_IF="$2"; shift 2 ;;
+    --port) [ $# -ge 2 ] || { echo "ERROR: --port requires arg" >&2; exit 2; }; AUGSHELL_PORT="$2"; shift 2 ;;
+    --peer-ip) [ $# -ge 2 ] || { echo "ERROR: --peer-ip requires arg" >&2; exit 2; }; PEERS+=("$2"); shift 2 ;;
+    -h|--help)
+      echo "Usage: $0 [--apply] [--vpqn-if vpqn0] [--tailscale-if tailscale0] [--port 8443] --peer-ip <100.64.x.y> ..."
+      exit 0
+      ;;
+    *) echo "ERROR: unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+
+case "$VPQN_IF" in
+  ""|*[!a-zA-Z0-9_.-]*) echo "ERROR: invalid --vpqn-if: $VPQN_IF" >&2; exit 2 ;;
+esac
+case "$TAILSCALE_IF" in
+  ""|*[!a-zA-Z0-9_.-]*) echo "ERROR: invalid --tailscale-if: $TAILSCALE_IF" >&2; exit 2 ;;
+esac
+if [ "$VPQN_IF" = "$TAILSCALE_IF" ]; then
+  echo "ERROR: --vpqn-if and --tailscale-if must differ ($VPQN_IF)" >&2
+  exit 2
+fi
+
+case "$AUGSHELL_PORT" in
+  ""|*[!0-9]*) echo "ERROR: invalid --port: $AUGSHELL_PORT" >&2; exit 2 ;;
+esac
+if [ "$AUGSHELL_PORT" -lt 1 ] || [ "$AUGSHELL_PORT" -gt 65535 ] || [ "$AUGSHELL_PORT" = "22" ] || [ "$AUGSHELL_PORT" = "5555" ]; then
+  echo "ERROR: disallowed --port $AUGSHELL_PORT (must be 1..65535 and not 22 or 5555)" >&2
+  exit 2
+fi
+
+if [ "${#PEERS[@]}" -eq 0 ]; then
+  echo "ERROR: at least one --peer-ip <100.64.x.y> is required" >&2
+  exit 2
+fi
+
+for ip in "${PEERS[@]}"; do
+  python3 -B - "$ip" <<'PY' || { echo "ERROR: invalid --peer-ip '$ip' (require literal IPv4 in 100.64.0.0/10, no CIDR)" >&2; exit 2; }
+import ipaddress, sys
+s = sys.argv[1]
+if "/" in s or any(c.isspace() for c in s):
+    raise SystemExit(1)
+addr = ipaddress.IPv4Address(s)
+if addr not in ipaddress.IPv4Network("100.64.0.0/10"):
+    raise SystemExit(1)
+PY
+done
+
+echo "# Generic ts-input coexistence check (preserves sshd/port 22 break-glass):"
+echo "# Tailscale ts-input drops 100.64.0.0/10 packets arriving from non-${TAILSCALE_IF} interfaces."
+echo "# Insert per-peer RETURN rules BEFORE the catch-all DROP in ts-input for verified VPQN peers on ${VPQN_IF}:"
+for ip in "${PEERS[@]}"; do
+  rule="iptables -C ts-input -s ${ip}/32 -i ${VPQN_IF} -j RETURN 2>/dev/null || iptables -I ts-input 1 -s ${ip}/32 -i ${VPQN_IF} -j RETURN"
+  ufw_rule="ufw allow in on ${VPQN_IF} from ${ip}/32 to any port ${AUGSHELL_PORT} proto tcp comment 'augshell-vpqn'"
+  echo "  $rule"
+  echo "  $ufw_rule"
+  if [ "$DRY_RUN" = "0" ]; then
+    if iptables -S ts-input >/dev/null 2>&1; then
+      iptables -C ts-input -s "${ip}/32" -i "$VPQN_IF" -j RETURN 2>/dev/null \
+        || iptables -I ts-input 1 -s "${ip}/32" -i "$VPQN_IF" -j RETURN
+    fi
+    ufw allow in on "$VPQN_IF" from "${ip}/32" to any port "$AUGSHELL_PORT" proto tcp comment 'augshell-vpqn'
+  fi
+done
+echo "# Loopback safety: ensure lo traffic is permitted if ts-input evaluates lo."
+echo "  iptables -C ts-input -s 100.64.0.0/10 -i lo -j RETURN 2>/dev/null || iptables -I ts-input 1 -s 100.64.0.0/10 -i lo -j RETURN"
+if [ "$DRY_RUN" = "0" ]; then
+  if iptables -S ts-input >/dev/null 2>&1; then
+    iptables -C ts-input -s 100.64.0.0/10 -i lo -j RETURN 2>/dev/null \
+      || iptables -I ts-input 1 -s 100.64.0.0/10 -i lo -j RETURN
+  fi
+fi

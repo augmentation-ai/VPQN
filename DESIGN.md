@@ -23,6 +23,7 @@
 | `vpqn-admit` | relay admission cache (section 5) | ours |
 | `vpqn-enroll` | single-use join keys for verified users and devices, plus removal (section 4) | ours |
 | `vpqn` client | tsnet node with a local API: devices, doctor, events, pqcheck, fetch, leave | ours |
+| `augshell` | Zero-dependency PQ `X25519MLKEM768` mTLS remote execution, file transfer, vault CA & hash-chained audit (`augshell/`) | ours |
 | `go/mobile` | gomobile API for Android apps | ours |
 | `linknet` | enrolment handler a product mounts on its own device-link server | ours |
 
@@ -97,7 +98,12 @@
 - The **event log** is hash-chained, so editing, deleting, reordering or truncating it is detected.
 - The event log is also the hook for an optional local watcher.
 
-## 8. Roadmap (in order)
+## 8. Remote execution & audit (AugShell)
+- **PQ mTLS daemon & client (`augshell/`):** Runs strictly side-by-side with OpenSSH over VPQN overlay peers (`100.64.0.0/10`) using pure Go `1.27.4` stdlib TLS 1.3 (`X25519MLKEM768` required; ports `22` and `5555` refused).
+- **Short-lived `SO_PEERCRED` certificates:** `augsh` and `augshelld` request ephemeral X.509 leaf certificates from a local `0600` `AF_UNIX` vault broker checked per connection via kernel `SO_PEERCRED`, rotating every 10 minutes with zero dropped connections.
+- **Capabilities, biometric step-up & tamper-evident log:** Read-only scopes rotate silently; mutating operations require an Ed25519 hardware/biometric assertion (`<= 60s`, replay-protected, bound to command or BLAKE3 payload hash); every decision is written to a SHA-256 hash-chained JSONL log (`augsh audit-verify`).
+
+## 9. Roadmap (in order)
 1. ~~Supervisor: auto-heal, relay failover, verified PQ badge, exit node picker~~ (done, `lab/e2e-reliability.sh`).
 2. OIDC enrolment with silent renewal and revocation.
 3. A standalone client with a UI on each platform: a Linux/Windows/macOS tray app and an Android app.

@@ -142,3 +142,24 @@ To validate your setup locally without root or public servers, run the built-in 
 ```bash
 lab/lab.sh up && lab/e2e.sh && lab/lab.sh down
 ```
+
+---
+
+## 6. Post-Quantum Remote Shell (AugShell) & Linux Firewall Coexistence
+
+Once two Linux peers are connected over VPQN, you can optionally enable **AugShell** (`augshell/`) side-by-side with OpenSSH (`sshd.service` stays untouched on port `22` as an independent break-glass fallback):
+
+1. Build pure-stdlib static binaries (`augshell/` has zero third-party Go module dependencies; requires Go `1.27.4`):
+
+```bash
+(cd augshell && CGO_ENABLED=0 go build -trimpath ./cmd/augsh ./cmd/augshelld ./cmd/augsh-ops)
+```
+
+2. Deploy from the hardened sanitized reference units in `augshell/deploy/`:
+   - `augshell/deploy/augshell-vault.service.example` runs `augsh-ops serve-vault` on a local `0600` `AF_UNIX` socket verified via kernel `SO_PEERCRED`, minting 10-minute auto-rotating ephemeral mTLS certificates from `grants.example.json`.
+   - `augshell/deploy/augshelld.service.example` binds `augshelld serve` strictly to `<VPQN_NODE_IP>:8443` (inside `100.64.0.0/10`, never `0.0.0.0`, port `22`, or port `5555`), enables capability sandboxing and dual BLAKE3-256 + SHA-256 transfer verification (`--require-dual-blake3`), and appends every allow/deny record to a tamper-evident hash-chained JSONL log (`augsh audit-verify`).
+
+3. **Generic Linux `ts-input` / firewall coexistence notes:**
+   When a Linux host runs `vpqn` (`vpqn0`) alongside an existing Tailscale interface (`tailscale0`), Tailscale's `ts-input` iptables chain drops `100.64.0.0/10` packets arriving on any interface other than `tailscale0`:
+   - Insert per-peer `RETURN` rules for your verified VPQN peer IPs on the VPQN interface (`vpqn0`) **before** the catch-all `DROP` inside `ts-input`, plus a loopback `100.64.0.0/10 -i lo -j RETURN` rule when local tools connect via `lo`.
+   - Keep `ufw` (or `nftables`) ingress to TCP port `8443` scoped strictly to the VPQN interface and authorized peer IPs, and persist peer `RETURN` rules with a systemd drop-in or helper script when `tailscaled` flushes `ts-input`. See `augshell/deploy/vpqn-firewall-coexistence.sh.example` and `docs/AUGSHELL.md` for a dry-run reference template.

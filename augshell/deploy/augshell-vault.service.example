@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Hardened reference systemd unit for augshell-vault (ephemeral CA & AF_UNIX SO_PEERCRED broker).
+# Mints 5-15m leaf certificates (default 10m with auto-rotation) strictly over a 0600 AF_UNIX socket.
+
+[Unit]
+Description=AugShell Ephemeral Vault CA & Token Broker (<NODE_ID>)
+After=network-online.target
+
+[Service]
+Type=simple
+User=augshell
+Group=augshell
+RuntimeDirectory=augshell
+RuntimeDirectoryMode=0750
+ExecStart=/usr/local/bin/augsh-ops serve-vault \
+  --unix /run/augshell/vault.sock \
+  --ca-out /run/augshell/ca.pem \
+  --issuer-key /etc/augshell/issuer.key \
+  --grants-file /etc/augshell/grants.json \
+  --ca-cn augshell-<NODE_ID>-ca
+ExecStartPost=/bin/sh -c 'i=0; while [ "$i" -lt 40 ]; do [ -S /run/augshell/vault.sock ] && [ -s /run/augshell/ca.pem ] && exit 0; i=$((i+1)); sleep 0.1; done; exit 1'
+Restart=on-failure
+RestartSec=2s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadOnlyPaths=/etc/augshell
+ReadWritePaths=/run/augshell
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

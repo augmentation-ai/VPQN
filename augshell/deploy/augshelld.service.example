@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Hardened reference systemd unit for augshelld (side-by-side with OpenSSH).
+# BREAK-GLASS POLICY: OpenSSH (sshd.service on port 22) is NEVER disabled or modified.
+# Replace <VPQN_NODE_IP> and <NODE_ID> with your node's assigned VPQN overlay IP (100.64.0.0/10)
+# and node identifier on a non-22, non-5555 port (default 8443). Example lab IP: 192.0.2.10:8443.
+
+[Unit]
+Description=AugShell Post-Quantum mTLS Peer Daemon (side-by-side with OpenSSH)
+BindsTo=augshell-vault.service
+After=augshell-vault.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=augshell
+Group=augshell
+ExecStart=/usr/local/bin/augshelld serve \
+  --listen <VPQN_NODE_IP>:8443 \
+  --node-id <NODE_ID> \
+  --sandbox-root /var/lib/augshell/sandbox \
+  --transfer-root /var/lib/augshell/transfers \
+  --audit-log /var/lib/augshell/audit.jsonl \
+  --fleet-policy /etc/augshell/fleet.json \
+  --vault-unix /run/augshell/vault.sock \
+  --vault-token-file /etc/augshell/vault-server.token \
+  --ca-cert /run/augshell/ca.pem \
+  --issuer-pub /etc/augshell/issuer.pub \
+  --require-dual-blake3
+Restart=on-failure
+RestartSec=3s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadOnlyPaths=/etc/augshell /run/augshell
+ReadWritePaths=/var/lib/augshell
+
+[Install]
+WantedBy=multi-user.target

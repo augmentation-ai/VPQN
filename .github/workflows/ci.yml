@@ -32,6 +32,13 @@ jobs:
         run: |
           go test ./mobile -count=1 -race
           go test ./cmd/vpqn -count=1 -race
+      - name: AugShell vet, race tests, and static build
+        working-directory: augshell
+        run: |
+          go vet ./...
+          go test ./... -count=1
+          go test -race -count=1 ./...
+          CGO_ENABLED=0 go build -trimpath ./cmd/augsh ./cmd/augshelld ./cmd/augsh-ops
       - name: Fresh clone build check
         run: bash scripts/clone-check.sh HEAD
       - name: Scanner self-test

@@ -33,7 +33,7 @@ import (
 	"github.com/augmentation-ai/augshell/pkg/vault"
 )
 
-const version = "0.5.0-alpha"
+const version = "0.2.0"
 
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "augshelld - AugShell Phase 5 PQ-mTLS Daemon (AGPL-3.0-or-later)")

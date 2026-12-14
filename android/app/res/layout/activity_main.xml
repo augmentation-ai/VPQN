@@ -17,7 +17,7 @@
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingBottom="12dp">
+            android:layout_marginBottom="12dp">
 
             <TextView
                 android:layout_width="0dp"
@@ -33,10 +33,8 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:background="@drawable/badge_pq_bg"
-                android:paddingLeft="10dp"
-                android:paddingTop="4dp"
-                android:paddingRight="10dp"
-                android:paddingBottom="4dp"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="4dp"
                 android:text="X25519MLKEM768"
                 android:textColor="@color/accent_green"
                 android:textSize="11sp"
@@ -172,7 +170,7 @@
                 android:layout_height="wrap_content"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingBottom="8dp">
+                android:layout_marginBottom="8dp">
 
                 <TextView
                     android:layout_width="0dp"
@@ -341,7 +339,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:paddingBottom="8dp"
+                android:layout_marginBottom="8dp"
                 android:text="Tunnel &amp; Notification Options"
                 android:textColor="@color/text_primary"
                 android:textSize="15sp"
@@ -351,8 +349,7 @@
                 android:id="@+id/sw_persistent_notif"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:paddingTop="4dp"
-                android:paddingBottom="4dp"
+                android:paddingVertical="4dp"
                 android:text="Persistent status notification while idle"
                 android:textColor="@color/text_primary"
                 android:textSize="13sp" />
@@ -362,8 +359,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:checked="true"
-                android:paddingTop="4dp"
-                android:paddingBottom="4dp"
+                android:paddingVertical="4dp"
                 android:text="Auto fallback to 1.1.1.1 / 9.9.9.9 if Split-DNS times out"
                 android:textColor="@color/text_primary"
                 android:textSize="13sp" />
@@ -382,7 +378,7 @@
                 android:layout_height="wrap_content"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingBottom="8dp">
+                android:layout_marginBottom="8dp">
 
                 <TextView
                     android:id="@+id/tv_peers_header"

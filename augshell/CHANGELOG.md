@@ -1,6 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Changelog
 
+## `v0.2.0` (2026-12-14) -- Bundled VPQN `v0.2.0` Release Alignment
+- Aligned `augsh` / `augshelld` component version (`0.2.0`) and quickstart documentation with the `VPQN v0.2.0` release bundle (consolidating prior `v0.5.0-alpha` r2-r10 hardening revisions cleanly).
+
 ## `v0.5.0-alpha` (2026-12-12, revision r10) -- r10 carry-forward test and prose fixes on r9
 - *AST write guard closes stored method/function values (N2).* `r9WriteViolations` now flags any reference to `writeFrame` or write/copy/fprint/writer-wrapper selectors (`Write`, `WriteString`, `WriteTo`, `ReadFrom`, `Copy*`, `Fprint*`, `NewWriter`, `NewEncoder`, `MultiWriter`, `MethodByName`, `SyscallConn`) anywhere inside disallowed `pkg/proto` function bodies (including stored method values such as `f := tc.Write`, method expressions such as `(*tls.Conn).Write`, stored function values such as `w := writeFrame`, and parenthesized calls) as well as package-level `var` initializers, while keeping `s.reply` call counting strictly on real `CallExpr` calls. `TestR10WriteGuardFlagsStoredMethodValues` proves all seven bypass shapes fail on r9 and pass on r10.
 - *Prose unit fix (N1).* Corrected `5.6 MiB` to `5.6 MB (5.33 MiB)` in `SPEC.md` and `CHANGELOG.md` (no code change; derived ~190 KB/s rate unchanged).

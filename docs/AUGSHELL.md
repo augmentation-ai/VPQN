@@ -1,6 +1,6 @@
 # AugShell (`augshell/`): Post-Quantum Remote Shell & File Transfer
 
-[AugShell](../augshell/README.md) is bundled directly under `augshell/` as a standalone, zero-third-party-dependency Go `1.27.4` stdlib sub-package of VPQN, dual-licensed under the **GNU AGPL v3.0 or later** and the Augmentation AI **Commercial License** matching [LICENSING.md](../LICENSING.md) (see [augshell/LICENSING.md](../augshell/LICENSING.md)).
+[AugShell](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/augshell/README.md) is bundled directly under `augshell/` as a standalone, zero-third-party-dependency Go `1.27.4+` stdlib sub-package of VPQN, dual-licensed under the **GNU AGPL v3.0 or later** and the Augmentation AI **Commercial License** matching [VPQN LICENSING.md](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/LICENSING.md) (see [augshell/LICENSING.md](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/augshell/LICENSING.md)).
 
 OpenSSH (`sshd.service` on TCP port `22`) is **never** modified, disabled, or replaced; AugShell runs side-by-side as an overlay-only control plane.
 
@@ -18,7 +18,8 @@ OpenSSH (`sshd.service` on TCP port `22`) is **never** modified, disabled, or re
 cd augshell
 go vet ./...
 go test -race -count=1 ./...
-CGO_ENABLED=0 go build -trimpath ./cmd/augsh ./cmd/augshelld ./cmd/augsh-ops
+mkdir -p ../dist
+CGO_ENABLED=0 go build -trimpath -o ../dist/ ./cmd/augsh ./cmd/augshelld ./cmd/augsh-ops
 ```
 
 ## Generic Systemd & Vault Templates (`augshell/deploy/`)
@@ -28,9 +29,9 @@ All reference configurations in `augshell/deploy/` use strictly generic placehol
 1. Install binaries (`augsh`, `augshelld`, `augsh-ops`) into `/usr/local/bin/` and create a locked service account (`augshell`).
 2. Initialize the Ed25519 capability issuer keypair and grants:
    - `augsh-ops init-issuer --out-key /etc/augshell/issuer.key --out-pub /etc/augshell/issuer.pub`
-   - Adapt [augshell/deploy/grants.example.json](../augshell/deploy/grants.example.json) -> `/etc/augshell/grants.json` (`0600`)
-   - Adapt [augshell/deploy/fleet.example.json](../augshell/deploy/fleet.example.json) -> `/etc/augshell/fleet.json` (`0600`)
-3. Install [augshell-vault.service.example](../augshell/deploy/augshell-vault.service.example) and [augshelld.service.example](../augshell/deploy/augshelld.service.example) (`ProtectSystem=strict`, `ProtectHome=yes`, `NoNewPrivileges=yes`, `CapabilityBoundingSet=`).
+   - Adapt [augshell/deploy/grants.example.json](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/augshell/deploy/grants.example.json) -> `/etc/augshell/grants.json` (`0600`)
+   - Adapt [augshell/deploy/fleet.example.json](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/augshell/deploy/fleet.example.json) -> `/etc/augshell/fleet.json` (`0600`)
+3. Install [augshell-vault.service.example](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/augshell/deploy/augshell-vault.service.example) and [augshelld.service.example](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/augshell/deploy/augshelld.service.example) (`ProtectSystem=strict`, `ProtectHome=yes`, `NoNewPrivileges=yes`, `CapabilityBoundingSet=`).
 4. Verify end-to-end health over VPQN:
 
 ```bash
@@ -51,4 +52,4 @@ To allow VPQN peers and AugShell without disabling `ts-input`:
 2. Reconcile automatically across `tailscaled` interface restarts via a `systemd` drop-in (`ExecStartPost`) or periodic health timer so rules survive flushes.
 3. Scope host firewall rules (`ufw` or `nftables`) strictly to verified peer IPs on TCP `8443` over `vpqn0`.
 
-See the dry-run reference script [vpqn-firewall-coexistence.sh.example](../augshell/deploy/vpqn-firewall-coexistence.sh.example).
+See the dry-run reference script [vpqn-firewall-coexistence.sh.example](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/augshell/deploy/vpqn-firewall-coexistence.sh.example).

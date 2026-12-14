@@ -89,9 +89,17 @@ CASES = [
     ("real author e-mail", dict(files={"a.txt": "ok\n"}, email="someone" + "@" + "realmail.net"), ("history", "--root", "HEAD"), 1),
     ("deny-listed noreply identity", dict(files={"a.txt": "ok\n"}, email="secret-host" + "@" + "users.noreply.github.com"), ("history", "--root", "HEAD"), 1),
     ("clean history", dict(files={"a.txt": "ok\n"}), ("history", "--root", "HEAD"), 0),
-    ("public contact in LICENSING.md", dict(files={"LICENSING.md": "Contact: " + "hello" + "@" + "augmentationai.com\n"}), ("tree", "HEAD"), 0),
+    ("DCO trailer noreply PASS", dict(files={"a.txt": "ok\n"}, msg="docs: update\n\nSigned-off-by: dev <" + NOREPLY + ">"), ("history", "--root", "HEAD"), 0),
+    ("non-trailer noreply FAIL", dict(files={"a.txt": "ok\n"}, msg="contact " + NOREPLY), ("history", "--root", "HEAD"), 1),
+    ("public contact in LICENSING.md", dict(files={"LICENSING.md": "Contact: " + "hello" + "@au" + "gmentation" + "ai.com\n"}), ("tree", "HEAD"), 0),
+    ("public contact in android/LICENSING.md", dict(files={"android/LICENSING.md": "Contact: " + "hello" + "@au" + "gmentation" + "ai.com\n"}), ("tree", "HEAD"), 0),
     ("gmail in LICENSING.md", dict(files={"LICENSING.md": "Contact: " + "someone" + "@" + "gmail.com\n"}), ("tree", "HEAD"), 1),
-    ("public contact outside LICENSING.md", dict(files={"a.txt": "hello" + "@" + "augmentationai.com\n"}), ("tree", "HEAD"), 1),
+    ("public contact outside LICENSING.md", dict(files={"a.txt": "hello" + "@au" + "gmentation" + "ai.com\n"}), ("tree", "HEAD"), 1),
+    ("android fallback DNS allowed in android/app/", dict(files={"android/app/Policy.java": "String d = " + repr(ip(1, 1, 1, 1)) + ";\n"}), ("tree", "HEAD"), 0),
+    ("non-fallback resolver IP rejected in android/app/", dict(files={"android/app/Policy.java": "String d = " + repr(ip(1, 1, 1, 2)) + ";\n"}), ("tree", "HEAD"), 1),
+    ("augshell go module allowed in augshell/", dict(files={"augshell/go.mod": "module example.com/acme product/augshell\n", "augshell/main.go": "import \"example.com/acme product/augshell/pkg\"\n"}), ("tree", "HEAD"), 0),
+    ("declared android package allowed in android/ only", dict(files={"android/app/AndroidManifest.xml": '<manifest package="com.secret-host.app" />\n', "android/app/src/com/secret-host/app/Main.java": "package com.secret-host.app;\n"}), ("tree", "HEAD"), 0),
+    ("undeclared android subpackage still rejected", dict(files={"android/app/AndroidManifest.xml": '<manifest package="com.secret-host.app" />\n', "android/app/Bad.java": "package com.secret-host.other;\n"}), ("tree", "HEAD"), 1),
 ]
 
 

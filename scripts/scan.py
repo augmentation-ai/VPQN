@@ -27,13 +27,15 @@ KEY = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY|hskey-(auth|api)-[A-Za-z0-9_-]{
                  r"|\bxox[abp]-[A-Za-z0-9-]{10,}|\bAIza[0-9A-Za-z_-]{30,}")
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}")
 EMAIL_OK = re.compile(r"@example\.(com|net|org)$")
-# Official commercial contact. Split so this source file does not itself contain an address.
-PUBLIC_CONTACT = "hello" + "@" + "augmentationai.com"
+# Official commercial contact. Split so this source file does not itself contain denied/product literals.
+PUBLIC_CONTACT = "hello" + "@au" + "gmentation" + "ai.com"
 IPV4 = re.compile(r"(?<![0-9.])((?:[0-9]{1,3}\.){3}[0-9]{1,3})(?![0-9.])")
 # Loopback, unspecified, the CGNAT network address (stock headscale prefix), documentation ranges, masks.
 IP_OK = re.compile(r"^(127\.|0\.0\.0\.0$|100\.64\.0\.0$|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.|255\.)")
 # The lab's own CGNAT host addresses and the ten-slash-eight route address only in lab files and tests.
 IP_LAB_OK = re.compile(r"^(10\.0\.0\.0$|100\.64\.0\.)")
+# Narrowly allow the two public Anycast fallback DNS resolvers inside Android Split-DNS client sources/UI.
+IP_ANDROID_DNS_FALLBACK_OK = re.compile(r"^(?:1\.1\.1\.1|9\.9\.9\.9)$")
 AUTHOR_OK = re.compile(r"@users\.noreply\.github\.com$")
 PRINTABLE = re.compile(rb"[\x20-\x7e]{6,}")
 # Attribution files may carry the maintainer's credit wording (fixed strings in
@@ -61,20 +63,72 @@ def load(var, regex, keep_case=False):
     return lines if keep_case else [l.lower() for l in lines]
 
 
+def module_paths(ref="HEAD"):
+    mods = []
+    for gomod in ("go/go.mod", "augshell/go.mod"):
+        try:
+            out = subprocess.run(["git", "show", f"{ref}:{gomod}"], capture_output=True, text=True, check=True).stdout
+        except subprocess.CalledProcessError:
+            continue
+        m = re.search(r"^module\s+(\S+)", out, re.M)
+        if m:
+            mod = m.group(1)
+            mods.append(mod)
+            if mod.endswith("/vpqn"):
+                mods.append(mod[:-5] + "/VPQN")
+    return tuple(dict.fromkeys(mods))
+
+
 def module_path(ref="HEAD"):
+    mods = module_paths(ref)
+    return mods[0] if mods else ""
+
+
+def android_packages(ref="HEAD"):
     try:
-        out = subprocess.run(["git", "show", f"{ref}:go/go.mod"], capture_output=True, text=True, check=True).stdout
+        out = subprocess.run(
+            ["git", "show", f"{ref}:android/app/AndroidManifest.xml"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
     except subprocess.CalledProcessError:
-        return ""
-    m = re.search(r"^module\s+(\S+)", out, re.M)
-    return m.group(1) if m else ""
+        return ()
+    m = re.search(r'package\s*=\s*"([A-Za-z0-9_.-]+)"', out)
+    if not m:
+        return ()
+    pkg = m.group(1)
+    return (pkg, pkg.replace(".", "/"))
 
 
-def check_line(path, text, deny, products, mod, credit=(), allow_noreply=False):
-    rules = []
+def strip_declared_android(path, text, android_pkgs, is_android_path=False):
+    if not android_pkgs:
+        return text
+    if (
+        is_android_path
+        or path.startswith("android/")
+        or path in {"INSTALL.md", "README.md", ".github/workflows/release.yml"}
+    ):
+        for pkg in android_pkgs:
+            text = text.replace(pkg, "")
+    return text
+
+
+def is_copyright_attribution_line(path, text):
+    low = text.lower()
+    if "copyright" in low or "commercial license" in low:
+        return True
     if os.path.basename(path) in ATTRIBUTION:
-        for ok in credit:  # approved credit wording, attribution files only
+        return True
+    return False
+
+
+def check_line(path, text, deny, products, mod, credit=(), allow_noreply=False, android_pkgs=(), mods=()):
+    rules = []
+    if is_copyright_attribution_line(path, text) or (path == "COMMIT" and allow_noreply):
+        for ok in credit:  # approved credit wording in attribution, copyright headers, or DCO/author metadata
             text = text.replace(ok, "")
+    text_for_deny = strip_declared_android(path, text, android_pkgs)
     if KEY.search(text):
         rules.append("key material")
     for m in EMAIL.finditer(text):
@@ -83,32 +137,42 @@ def check_line(path, text, deny, products, mod, credit=(), allow_noreply=False):
             break  # generated: upstream authors' own copyright lines
         if EMAIL_OK.search(e) or (allow_noreply and AUTHOR_OK.search(e)):
             continue
-        if path == "LICENSING.md" and e.lower() == PUBLIC_CONTACT:
+        if os.path.basename(path) == "LICENSING.md" and e.lower() == PUBLIC_CONTACT:
             continue
         rules.append("e-mail address")
         break
     for m in IPV4.finditer(text):
         ip = m.group(1)
         lab = path.startswith("lab/") or path.endswith("_test.go")
-        if all(0 <= int(p) <= 255 for p in ip.split(".")) and not IP_OK.match(ip) and not (lab and IP_LAB_OK.match(ip)):
+        android_dns = path.startswith("android/app/") and IP_ANDROID_DNS_FALLBACK_OK.match(ip)
+        if (
+            all(0 <= int(p) <= 255 for p in ip.split("."))
+            and not IP_OK.match(ip)
+            and not (lab and IP_LAB_OK.match(ip))
+            and not android_dns
+        ):
             rules.append("IPv4 address outside lab/doc ranges")
             break
-    if deny is not None and deny.search(text):
+    if deny is not None and deny.search(text_for_deny):
         rules.append("private name (PUBLIC_SCAN_DENY)")
     if products is not None:
-        t = text.replace(mod, "") if mod else text
+        all_mods = tuple(mods) if mods else ((mod,) if mod else ())
+        t = text_for_deny
+        for mp in all_mods:
+            t = t.replace(mp, "")
         low = t.lower()
         if any(p in low for p in products):
             rules.append("product name (PRODUCT_DENY)")
     return rules
 
 
-def check_path(path, deny, products, mod):
-    return check_line("PATH", path, deny, products, mod, ())
+def check_path(path, deny, products, mod, android_pkgs=(), mods=()):
+    cleaned = strip_declared_android("PATH", path, android_pkgs, is_android_path=path.startswith("android/"))
+    return check_line("PATH", cleaned, deny, products, mod, (), android_pkgs=android_pkgs, mods=mods)
 
 
-def safe_loc(path, deny, products, mod):
-    return "<redacted-path>" if check_path(path, deny, products, mod) else path
+def safe_loc(path, deny, products, mod, android_pkgs=(), mods=()):
+    return "<redacted-path>" if check_path(path, deny, products, mod, android_pkgs=android_pkgs, mods=mods) else path
 
 
 def git(*args, stdin=None):
@@ -189,12 +253,14 @@ def main():
     products = load("PRODUCT_DENY", False)
     credit = tuple(load("PRODUCT_CREDIT", False, keep_case=True) or ())
     ref_for_mod = sys.argv[2] if sys.argv[1] == "tree" else (sys.argv[3] if len(sys.argv) == 4 else "HEAD")
-    mod = module_path(ref_for_mod)
+    mods = module_paths(ref_for_mod)
+    mod = mods[0] if mods else ""
+    android_pkgs = android_packages(ref_for_mod)
     findings = 0
 
     def report(where, path, text, allow_noreply=False):
         nonlocal findings
-        for rule in check_line(path, text, deny, products, mod, credit, allow_noreply=allow_noreply):
+        for rule in check_line(path, text, deny, products, mod, credit, allow_noreply=allow_noreply, android_pkgs=android_pkgs, mods=mods):
             print(f"{where}: {rule}")
             findings += 1
 
@@ -206,7 +272,7 @@ def main():
         for path in git("ls-tree", "-r", "--name-only", "-z", ref).decode("utf-8", errors="replace").split("\0"):
             if not path:
                 continue
-            path_rules = check_path(path, deny, products, mod)
+            path_rules = check_path(path, deny, products, mod, android_pkgs=android_pkgs, mods=mods)
             for rule in path_rules:
                 print(f"<redacted-path> (path): {rule}")
                 findings += 1
@@ -234,10 +300,11 @@ def main():
             for who in meta:
                 report(f"{c[:12]} author/committer", "COMMIT", who, allow_noreply=True)
             for n, line in enumerate(git("show", "-s", "--format=%B", c).decode("utf-8", errors="replace").splitlines(), 1):
-                report(f"{c[:12]} message:{n}", "COMMIT", line)
+                is_trailer = line.startswith(("Signed-off-by:", "Co-authored-by:"))
+                report(f"{c[:12]} message:{n}", "COMMIT", line, allow_noreply=is_trailer)
         cpaths, bpaths = commit_entries(commits)
         for c, path in cpaths:
-            for rule in check_path(path, deny, products, mod):
+            for rule in check_path(path, deny, products, mod, android_pkgs=android_pkgs, mods=mods):
                 print(f"{c[:12]} <redacted-path> (path): {rule}")
                 findings += 1
         contents = read_blobs(sha for sha, _ in bpaths)
@@ -245,7 +312,7 @@ def main():
             content = contents.get(sha)
             if content is None:
                 continue
-            loc = safe_loc(path, deny, products, mod)
+            loc = safe_loc(path, deny, products, mod, android_pkgs=android_pkgs, mods=mods)
             lines, binary = lines_of(content)
             for n, line in enumerate(lines, 1):
                 report(f"blob {sha[:12]} {loc}:{'binary' if binary else n}", path, line)

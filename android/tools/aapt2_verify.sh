@@ -26,8 +26,8 @@ grep -q "android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" <<< "$xml" || { echo "FAI
 grep -q "android.net.VpnService" <<< "$xml" || { echo "FAIL: missing VpnService intent filter" >&2; exit 1; }
 
 # Verify BootReceiver is NOT exported (android:exported=false)
-if ! awk '
-  /A:.*:name\(.*\)=\"(\.BootReceiver|com\.augmentationai\.vpqn\.BootReceiver)\"/ { in_br=1; saw_false=0; next }
+if ! awk -v full_br="com.augmentationai.vpqn.BootReceiver" '
+  /A:.*:name\(.*\)=/ && (index($0, "\".BootReceiver\"") || index($0, "\"" full_br "\"")) { in_br=1; saw_false=0; next }
   in_br && /E: (receiver|service|activity|provider)/ { exit (saw_false ? 0 : 1) }
   in_br && /A:.*:exported\(.*\)=.*(false|0x0)/ { saw_false=1 }
   END { exit (saw_false ? 0 : 1) }

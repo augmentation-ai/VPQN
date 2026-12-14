@@ -37,7 +37,7 @@ import (
 	"github.com/augmentation-ai/augshell/pkg/vault"
 )
 
-const version = "0.5.0-alpha"
+const version = "0.2.0"
 
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "augsh - AugShell Phase 5 CLI (AGPL-3.0-or-later)")

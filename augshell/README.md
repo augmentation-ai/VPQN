@@ -1,9 +1,32 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # AugShell (`augsh` / `augshelld`)
 
-**License:** Dual-licensed: GNU AGPL-3.0-or-later ([LICENSE](./LICENSE)) + Commercial License ([LICENSING.md](./LICENSING.md), matching [../LICENSING.md](../LICENSING.md)) | **Toolchain:** Pure Go `1.27.4` stdlib (`go 1.27.4` required; zero external dependencies) | **Status:** Phase 5 Alpha Preview (`v0.5.0-alpha`, pre-external-audit)
+**License:** Dual-licensed: GNU AGPL-3.0-or-later ([LICENSE](./LICENSE)) + Commercial License ([LICENSING.md](./LICENSING.md), matching [VPQN LICENSING.md](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/LICENSING.md)) | **Toolchain:** Pure Go `1.27.4+` stdlib (`0` external dependencies; tested on Go `1.27.5`) | **Version:** `0.2.0` (bundled in [VPQN `v0.2.0`](https://github.com/augmentation-ai/VPQN/releases/tag/v0.2.0), pre-external-audit)
 
-**AugShell** is a post-quantum, ephemeral-certificate, capability-scoped remote shell, resumable content-addressed file transfer, and native Auto-ADB toolkit designed to run over [VPQN](https://github.com/augmentation-ai/VPQN) / [AugNet](https://github.com/augmentation-ai/augnet) peer identities -- side-by-side with OpenSSH as an independent break-glass fallback.
+**AugShell** is a post-quantum, ephemeral-certificate, capability-scoped remote shell, resumable content-addressed file transfer, and native Auto-ADB toolkit designed to run over [VPQN](https://github.com/augmentation-ai/VPQN) peer identities -- side-by-side with OpenSSH as an independent break-glass fallback.
+
+## 30-Second Quickstart (Binary Release or From Source)
+
+Download the matching `augshell-v0.2.0-*` archive from [VPQN `v0.2.0`](https://github.com/augmentation-ai/VPQN/releases/tag/v0.2.0), verify against `SHA256SUMS`, and check capabilities:
+
+```bash
+ARCH=$([ "$(uname -m)" = "aarch64" ] && echo "aarch64-unknown-linux-gnu" || echo "x86_64-unknown-linux-gnu")
+curl -fsSLO "https://github.com/augmentation-ai/VPQN/releases/download/v0.2.0/augshell-v0.2.0-${ARCH}.tar.gz"
+curl -fsSLO "https://github.com/augmentation-ai/VPQN/releases/download/v0.2.0/SHA256SUMS"
+grep -F "augshell-v0.2.0-${ARCH}.tar.gz" SHA256SUMS | sha256sum -c -
+tar -xzf "augshell-v0.2.0-${ARCH}.tar.gz"
+"./augshell-v0.2.0-${ARCH}/augsh" info
+```
+
+Or build offline from source (requires **Go `1.27.4+`**, zero third-party modules or `go.sum`):
+
+```bash
+go vet ./...
+go test -race -count=1 ./...
+mkdir -p ./dist
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -buildid=" -o ./dist/ ./cmd/augsh ./cmd/augshelld ./cmd/augsh-ops
+./dist/augsh version
+```
 
 ## Why AugShell
 
@@ -46,7 +69,7 @@ augsh adb      --addr ... --server-id ... --action logcat --listen 127.0.0.1:0
 
 ## License
 
-AugShell is dual-licensed: free software under the **GNU Affero General Public License v3.0 or later** (`AGPL-3.0-or-later`; see [LICENSE](./LICENSE)), or under an optional commercial license matching [../LICENSING.md](../LICENSING.md) (see [LICENSING.md](./LICENSING.md)). Every source file carries an `SPDX-License-Identifier: AGPL-3.0-or-later` header. Versions already released under MIT (`v0.1.0-alpha` through `v0.4.0-alpha`) stay MIT for those copies.
+AugShell is dual-licensed: free software under the **GNU Affero General Public License v3.0 or later** (`AGPL-3.0-or-later`; see [LICENSE](./LICENSE)), or under an optional commercial license matching [VPQN LICENSING.md](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/LICENSING.md) (see [LICENSING.md](./LICENSING.md)). Every source file carries an `SPDX-License-Identifier: AGPL-3.0-or-later` header. Versions already released under MIT (`v0.1.0-alpha` through `v0.4.0-alpha`) stay MIT for those copies.
 
 ## Documentation
 

@@ -74,7 +74,7 @@ headscale preauthkeys create --user 1 --expiration 15m
 - During a coordinator outage, `vpqn-admit` continues admitting previously verified devices from its on-disk cache
   (mode `0600`; node public keys and times only) while still refusing strangers and revoked keys.
 
-1. Install `vpqn-admit` from the `v0.1.1` Linux archive and copy the example systemd units:
+1. Install `vpqn-admit` from the `v0.2.0` Linux archive and copy the example systemd units:
 
 ```bash
 sudo install -m 0755 vpqn-admit /usr/local/bin/vpqn-admit

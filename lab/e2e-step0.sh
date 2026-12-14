@@ -27,7 +27,7 @@ wait_for 30 running alice-pc; t1=$(date +%s.%N)
 secs=$(python3 -c "print(round($t1-$t0,1))"); echo "  code -> node up and local API answering: ${secs} s"
 check "PC joined the network after the link step alone" running alice-pc
 check "under 10 seconds from code to connected" python3 -c "import sys;sys.exit(0 if $secs<10 else 1)"
-check "link token saved 0600, no network key left anywhere on disk" bash -c "[ \$(stat -c %a $RUN/link/alice-pc/link.json) = 600 ] && ! grep -rqs hskey- $RUN/link/alice-pc"
+check "link credential stored 0600, no network key left anywhere on disk" bash -c "[ \$(stat -c %a $RUN/link/alice-pc/link.json) = 600 ] && ! grep -rqs hskey- $RUN/link/alice-pc"
 
 show "alice links her phone with code BBBB-3333"
 link alice-phone BBBB-3333; wait_for 30 running alice-phone
@@ -58,7 +58,7 @@ check "alice's PC no longer lists the phone (and still lists itself)" wait_for 3
 show "enrolment service down while alice links a tablet: the link must still succeed and heal by itself"
 kill "$(cat "$RUN/pids/enroll.pid")"; sleep 1
 link alice-tablet CCCC-4444
-check "link succeeded during the outage (device token saved)" wait_for 15 test -s "$RUN/link/alice-tablet/link.json"
+check "link succeeded during the outage (device credential stored)" wait_for 15 test -s "$RUN/link/alice-tablet/link.json"
 check "not on the network yet, and retrying" wait_for 15 grep -q "retrying" "$RUN/logs/link-alice-tablet.log"
 t0=$(date +%s)
 setsid nohup "$BIN/vpqn-enroll" -listen 127.0.0.1:$((18090+OFF)) -headscale-bin "$BIN/headscale" -headscale-config "$RUN/hs/config.yaml" \

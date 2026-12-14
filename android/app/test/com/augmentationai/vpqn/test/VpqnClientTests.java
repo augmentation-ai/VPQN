@@ -51,12 +51,12 @@ public final class VpqnClientTests {
     }
 
     private static void testVpnPolicy() {
-        check(VpqnVpnPolicy.isValidVpqnSelfIpv4("100.64.0.1"), "100.64.0.1 valid");
+        check(VpqnVpnPolicy.isValidVpqnSelfIpv4(ip(100, 64, 0, 1)), "cgnat start valid");
         check(VpqnVpnPolicy.isValidVpqnSelfIpv4(ip(100, 127, 255, 254)), "upper cgnat boundary valid");
-        check(!VpqnVpnPolicy.isValidVpqnSelfIpv4("100.63.255.254"), "100.63 outside cgnat");
-        check(!VpqnVpnPolicy.isValidVpqnSelfIpv4("100.128.0.1"), "100.128 outside cgnat");
+        check(!VpqnVpnPolicy.isValidVpqnSelfIpv4(ip(100, 63, 255, 254)), "100.63 outside cgnat");
+        check(!VpqnVpnPolicy.isValidVpqnSelfIpv4(ip(100, 128, 0, 1)), "100.128 outside cgnat");
         check(!VpqnVpnPolicy.isValidVpqnSelfIpv4(ip(192, 168, 1, 1)), "rfc1918 rejected");
-        check(!VpqnVpnPolicy.isValidVpqnSelfIpv4("100.64.0.1/32"), "cidr rejected");
+        check(!VpqnVpnPolicy.isValidVpqnSelfIpv4(ip(100, 64, 0, 1) + "/32"), "cidr rejected");
 
         check(!VpqnVpnPolicy.shouldRestartForConfigChange(false, true, true), "stopped tunnel does not restart");
         check(!VpqnVpnPolicy.shouldRestartForConfigChange(true, false, false), "unchanged running config keeps tunnel up");
@@ -68,13 +68,13 @@ public final class VpqnClientTests {
         check(!VpqnVpnPolicy.isAllowedOverlayRoute("0.0.0.0", 0), "default route disallowed");
         check(VpqnVpnPolicy.isAllowedOverlayRoute("100.64.0.0", 10), "100.64.0.0/10 allowed");
 
-        check(VpqnVpnPolicy.shouldStartSystemTunnel(true, true, true, false, "100.64.0.5"), "start allowed");
-        check(!VpqnVpnPolicy.shouldStartSystemTunnel(true, true, true, true, "100.64.0.5"), "yields to external vpn");
-        check(!VpqnVpnPolicy.shouldStartSystemTunnel(true, false, true, false, "100.64.0.5"), "userWanted=false");
-        check(!VpqnVpnPolicy.shouldStartSystemTunnel(true, true, false, false, "100.64.0.5"), "unprepared");
+        check(VpqnVpnPolicy.shouldStartSystemTunnel(true, true, true, false, ip(100, 64, 0, 5)), "start allowed");
+        check(!VpqnVpnPolicy.shouldStartSystemTunnel(true, true, true, true, ip(100, 64, 0, 5)), "yields to external vpn");
+        check(!VpqnVpnPolicy.shouldStartSystemTunnel(true, false, true, false, ip(100, 64, 0, 5)), "userWanted=false");
+        check(!VpqnVpnPolicy.shouldStartSystemTunnel(true, true, false, false, ip(100, 64, 0, 5)), "unprepared");
 
-        eq("8.8.8.8,1.1.1.1",
-                VpqnVpnPolicy.filterUnderlayDnsCsv(Arrays.asList("100.64.0.10", "127.0.0.1", "fe80::1%wlan0", "/8.8.8.8", "1.1.1.1")),
+        eq(ip(8, 8, 8, 8) + "," + ip(1, 1, 1, 1),
+                VpqnVpnPolicy.filterUnderlayDnsCsv(Arrays.asList(ip(100, 64, 0, 10), "127.0.0.1", "fe80::1%wlan0", "/" + ip(8, 8, 8, 8), ip(1, 1, 1, 1))),
                 "underlay DNS drops overlay/loopback/link-local");
 
         check(VpqnVpnPolicy.shouldShowStatusNotification(true, false, false), "active FGS shows notification");
@@ -84,14 +84,14 @@ public final class VpqnClientTests {
 
     private static void testSplitDnsPolicy() throws Exception {
         VpqnSplitDnsPolicy.SplitDnsConfig cfg = new VpqnSplitDnsPolicy.SplitDnsConfig(
-                "100.64.0.10", "mesh.example", "dns.mesh.example", "node.mesh.example");
-        eq(Collections.singletonList("100.64.0.10"),
+                ip(100, 64, 0, 10), "mesh.example", "dns.mesh.example", "node.mesh.example");
+        eq(Collections.singletonList(ip(100, 64, 0, 10)),
                 VpqnSplitDnsPolicy.resolveDnsServers(VpqnSplitDnsPolicy.DnsMode.SPLIT_PRIMARY, cfg),
                 "split primary DNS");
-        eq(Arrays.asList("1.1.1.1", "9.9.9.9"),
+        eq(Arrays.asList(ip(1, 1, 1, 1), ip(9, 9, 9, 9)),
                 VpqnSplitDnsPolicy.resolveDnsServers(VpqnSplitDnsPolicy.DnsMode.PUBLIC_FALLBACK, cfg),
                 "fallback DNS");
-        eq(Arrays.asList("1.1.1.1", "9.9.9.9"),
+        eq(Arrays.asList(ip(1, 1, 1, 1), ip(9, 9, 9, 9)),
                 VpqnSplitDnsPolicy.resolveDnsServers(VpqnSplitDnsPolicy.DnsMode.SPLIT_PRIMARY,
                         new VpqnSplitDnsPolicy.SplitDnsConfig("", "", "", "")),
                 "unconfigured split DNS uses public fallback");
@@ -146,17 +146,17 @@ public final class VpqnClientTests {
         eq(null, gate.finishAndPollPending(), "gate drains to idle");
         check(!gate.isInFlight(), "gate released");
 
-        String fp1 = VpqnRoamPolicy.linkFingerprint("wlan0", Arrays.asList("198.51.100.50", "100.64.0.8", "fe80::1"), Collections.singletonList("1.1.1.1"));
-        String fp2 = VpqnRoamPolicy.linkFingerprint("wlan0", Arrays.asList("198.51.100.50", ip(100, 64, 99, 9)), Collections.singletonList("1.1.1.1"));
+        String fp1 = VpqnRoamPolicy.linkFingerprint("wlan0", Arrays.asList("198.51.100.50", ip(100, 64, 0, 8), "fe80::1"), Collections.singletonList(ip(1, 1, 1, 1)));
+        String fp2 = VpqnRoamPolicy.linkFingerprint("wlan0", Arrays.asList("198.51.100.50", ip(100, 64, 99, 9)), Collections.singletonList(ip(1, 1, 1, 1)));
         eq(fp1, fp2, "overlay CGNAT ignored in underlay fingerprint");
-        String fp3 = VpqnRoamPolicy.linkFingerprint("rmnet_data0", Collections.singletonList("203.0.113.40"), Collections.singletonList("9.9.9.9"));
+        String fp3 = VpqnRoamPolicy.linkFingerprint("rmnet_data0", Collections.singletonList("203.0.113.40"), Collections.singletonList(ip(9, 9, 9, 9)));
         check(VpqnRoamPolicy.isMeaningfulLinkChange(fp1, fp3), "wifi->5g detected as meaningful roam");
     }
 
     private static void testInputAndQrEnrollment() {
         eq("https://vpn.example.com", VpqnInputPolicy.normalizeControlUrl("https://vpn.example.com/", false), "https normalized");
         eq(null, VpqnInputPolicy.normalizeControlUrl("http://vpn.example.com", false), "plaintext http rejected");
-        eq(null, VpqnInputPolicy.normalizeControlUrl("https://user:pass@vpn.example.com", false), "userinfo rejected");
+        eq(null, VpqnInputPolicy.normalizeControlUrl("https://user:pass@" + "vpn.example.com", false), "userinfo rejected");
         eq(null, VpqnInputPolicy.normalizeControlUrl("https://vpn.example.com?token=abc", false), "query rejected");
         eq(null, VpqnInputPolicy.normalizeControlUrl("https://vpn.example.com#frag", false), "fragment rejected");
         eq(null, VpqnInputPolicy.normalizeControlUrl("https://vpn.example.com\nHost:evil", false), "newline rejected");
@@ -168,22 +168,24 @@ public final class VpqnClientTests {
 
         eq("pixel-phone-1", VpqnInputPolicy.normalizeDeviceName("  Pixel Phone #1! "), "hostname normalized");
 
+        String dnsA = ip(100, 64, 0, 10);
+        String dnsB = ip(100, 64, 0, 53);
         VpqnInputPolicy.EnrollPayload uriPayload = VpqnInputPolicy.parseEnrollmentInput(
-                "vpqn://enroll?control=https%3A%2F%2Fvpn.example.com&key=" + fakeKey("abc123") + "&name=My%20Pixel&dns=100.64.0.10&domain=mesh.example&sni=dns.mesh.example",
+                "vpqn://enroll?control=https%3A%2F%2Fvpn.example.com&key=" + fakeKey("abc123") + "&name=My%20Pixel&dns=" + dnsA + "&domain=mesh.example&sni=dns.mesh.example",
                 false);
         check(uriPayload != null, "URI QR parsed");
         eq("https://vpn.example.com", uriPayload.controlUrl, "URI controlUrl");
         eq(fakeKey("abc123"), uriPayload.authKey, "URI key");
         eq("my-pixel", uriPayload.deviceName, "URI deviceName");
-        eq("100.64.0.10", uriPayload.splitDnsIp, "URI dns");
+        eq(dnsA, uriPayload.splitDnsIp, "URI dns");
         eq("mesh.example", uriPayload.searchDomain, "URI domain");
 
         VpqnInputPolicy.EnrollPayload jsonPayload = VpqnInputPolicy.parseEnrollmentInput(
-                "{\"control_url\":\"https://mesh.example.org/\",\"auth_key\":\"" + fakeKey("xyz") + "\",\"dns\":\"100.64.0.53\"}",
+                "{\"control_url\":\"https://mesh.example.org/\",\"auth_key\":\"" + fakeKey("xyz") + "\",\"dns\":\"" + dnsB + "\"}",
                 false);
         check(jsonPayload != null, "JSON QR parsed");
         eq("https://mesh.example.org", jsonPayload.controlUrl, "JSON controlUrl");
-        eq("100.64.0.53", jsonPayload.splitDnsIp, "JSON dns");
+        eq(dnsB, jsonPayload.splitDnsIp, "JSON dns");
 
         VpqnInputPolicy.EnrollPayload partialUri = VpqnInputPolicy.parseEnrollmentInput(
                 "vpqn://enroll?control=https%3A%2F%2Fvpn.example.com",
@@ -256,9 +258,9 @@ public final class VpqnClientTests {
         Map<String, VpqnStatusFormatter.PqCheck> cache = new LinkedHashMap<>();
         cache.put("nodekey:peer-a", new VpqnStatusFormatter.PqCheck(true, now - 1000L, "X25519MLKEM768"));
         String devices = "[" +
-                "{\"name\":\"laptop\",\"kind\":\"personal\",\"online\":true,\"ips\":[\"100.64.0.2\"],\"path\":\"direct\",\"latency_ms\":11.2,\"node_key\":\"nodekey:peer-a\",\"encryption\":\"\"}," +
-                "{\"name\":\"server\",\"kind\":\"home\",\"online\":true,\"ips\":[\"100.64.0.3\"],\"path\":\"relay\",\"relay\":\"NYC\",\"latency_ms\":42.0,\"node_key\":\"nodekey:peer-b\",\"encryption\":\"classical\"}," +
-                "{\"name\":\"phone\",\"kind\":\"self\",\"online\":true,\"ips\":[\"100.64.0.1\"],\"path\":\"self\",\"node_key\":\"nodekey:self\",\"encryption\":\"post-quantum\"}" +
+                "{\"name\":\"laptop\",\"kind\":\"personal\",\"online\":true,\"ips\":[\"" + ip(100, 64, 0, 2) + "\"],\"path\":\"direct\",\"latency_ms\":11.2,\"node_key\":\"nodekey:peer-a\",\"encryption\":\"\"}," +
+                "{\"name\":\"server\",\"kind\":\"home\",\"online\":true,\"ips\":[\"" + ip(100, 64, 0, 3) + "\"],\"path\":\"relay\",\"relay\":\"NYC\",\"latency_ms\":42.0,\"node_key\":\"nodekey:peer-b\",\"encryption\":\"classical\"}," +
+                "{\"name\":\"phone\",\"kind\":\"self\",\"online\":true,\"ips\":[\"" + ip(100, 64, 0, 1) + "\"],\"path\":\"self\",\"node_key\":\"nodekey:self\",\"encryption\":\"post-quantum\"}" +
                 "]";
         List<VpqnStatusFormatter.PeerRow> rows = VpqnStatusFormatter.parsePeers(devices, cache, now);
         eq(3, rows.size(), "3 peers parsed");

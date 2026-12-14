@@ -139,7 +139,7 @@ public final class VpqnInputPolicy {
     /**
      * Parses a QR code text or clipboard paste into an EnrollPayload.
      * Supports:
-     *   1. URI: vpqn://enroll?control=https://vpn.example.com&key=tskey-...&dns=100.64.0.10&domain=mesh.example
+     *   1. URI: vpqn://enroll?control=https://vpn.example.com&key=tskey-...&dns=198.51.100.53&domain=mesh.example
      *   2. JSON object: {"control_url": "...", "auth_key": "...", "device_name": "...", "split_dns_ip": "..."}
      *   3. Bare pre-auth key token
      *   4. Bare HTTPS control URL: https://vpn.example.com

@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.1.1)"
+        description: "Release tag (e.g. v0.2.0)"
         required: true
-        default: "v0.1.1"
+        default: "v0.2.0"
 
 permissions:
   contents: read
@@ -29,21 +29,31 @@ jobs:
             goarch: amd64
             ext: ""
             archive: tar.gz
+            augshell: true
+          - target: aarch64-unknown-linux-gnu
+            goos: linux
+            goarch: arm64
+            ext: ""
+            archive: tar.gz
+            augshell: true
           - target: x86_64-pc-windows-msvc
             goos: windows
             goarch: amd64
             ext: ".exe"
             archive: zip
+            augshell: false
           - target: aarch64-apple-darwin
             goos: darwin
             goarch: arm64
             ext: ""
             archive: tar.gz
+            augshell: true
           - target: x86_64-apple-darwin
             goos: darwin
             goarch: amd64
             ext: ""
             archive: tar.gz
+            augshell: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -76,11 +86,30 @@ jobs:
               exit 1
             fi
           done
+      - name: Build stripped AugShell binaries (POSIX targets)
+        if: matrix.augshell == true
+        working-directory: augshell
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          STAGE="../stage/augshell-${{ steps.meta.outputs.tag }}-${{ matrix.target }}"
+          mkdir -p "$STAGE"
+          for bin in augsh augshelld augsh-ops; do
+            go build -trimpath -ldflags="-s -w -buildid=" -o "$STAGE/${bin}" "./cmd/${bin}"
+            if strings "$STAGE/${bin}" | grep -qE '/home/runner|/srv/|/Users/'; then
+              echo "build-host path leak in augshell/${bin}" >&2
+              exit 1
+            fi
+          done
+          cp LICENSE LICENSING.md README.md SPEC.md THREAT-MODEL.md ARCHITECTURE.md SECURITY.md CHANGELOG.md ../docs/AUGSHELL.md "$STAGE/"
       - name: Smoke test Linux binary
         if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
         run: |
           set -euo pipefail
           "./stage/vpqn-${{ steps.meta.outputs.tag }}-${{ matrix.target }}/vpqn" --help >/dev/null
+          "./stage/augshell-${{ steps.meta.outputs.tag }}-${{ matrix.target }}/augsh" version >/dev/null
       - name: Package archive
         run: |
           mkdir -p artifacts
@@ -89,6 +118,10 @@ jobs:
             (cd stage && zip -rq "../artifacts/${NAME}.zip" "${NAME}")
           else
             tar --sort=name --mtime='UTC 2026-01-01' --owner=0 --group=0 --numeric-owner -C stage -czf "artifacts/${NAME}.tar.gz" "${NAME}"
+          fi
+          if [ "${{ matrix.augshell }}" = "true" ]; then
+            AS_NAME="augshell-${{ steps.meta.outputs.tag }}-${{ matrix.target }}"
+            tar --sort=name --mtime='UTC 2026-01-01' --owner=0 --group=0 --numeric-owner -C stage -czf "artifacts/${AS_NAME}.tar.gz" "${AS_NAME}"
           fi
       - uses: actions/upload-artifact@v4
         with:
@@ -110,7 +143,7 @@ jobs:
         working-directory: all-artifacts
         run: |
           set -euo pipefail
-          sha256sum vpqn-* > SHA256SUMS
+          sha256sum vpqn-* augshell-* > SHA256SUMS
           cat SHA256SUMS
       - name: Upload combined checksums artifact
         uses: actions/upload-artifact@v4

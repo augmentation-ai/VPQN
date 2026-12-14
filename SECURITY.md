@@ -1,6 +1,6 @@
 # Security policy
 
-The current published release is v0.1.1. It has not had an external audit yet.
+The current release is v0.2.0. It has not had an external audit yet.
 
 ## Reporting a vulnerability
 

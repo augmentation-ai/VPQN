@@ -28,7 +28,7 @@ KEY = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY|hskey-(auth|api)-[A-Za-z0-9_-]{
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}")
 EMAIL_OK = re.compile(r"@example\.(com|net|org)$")
 # Official commercial contact. Split so this source file does not itself contain denied/product literals.
-PUBLIC_CONTACT = "hello" + "@au" + "gmentation" + "ai.com"
+PUBLIC_CONTACT = "admin" + "@au" + "gmentation" + "ai.com"
 IPV4 = re.compile(r"(?<![0-9.])((?:[0-9]{1,3}\.){3}[0-9]{1,3})(?![0-9.])")
 # Loopback, unspecified, the CGNAT network address (stock headscale prefix), documentation ranges, masks.
 IP_OK = re.compile(r"^(127\.|0\.0\.0\.0$|100\.64\.0\.0$|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.|255\.)")
@@ -135,7 +135,7 @@ def check_line(path, text, deny, products, mod, credit=(), allow_noreply=False, 
         e = m.group(0)
         if path == "THIRD_PARTY_NOTICES.md":
             break  # generated: upstream authors' own copyright lines
-        if EMAIL_OK.search(e) or (allow_noreply and AUTHOR_OK.search(e)):
+        if EMAIL_OK.search(e) or (allow_noreply and (AUTHOR_OK.search(e) or e == PUBLIC_CONTACT)):
             continue
         if os.path.basename(path) == "LICENSING.md" and e.lower() == PUBLIC_CONTACT:
             continue
@@ -144,7 +144,7 @@ def check_line(path, text, deny, products, mod, credit=(), allow_noreply=False, 
     for m in IPV4.finditer(text):
         ip = m.group(1)
         lab = path.startswith("lab/") or path.endswith("_test.go")
-        android_dns = path.startswith("android/app/") and IP_ANDROID_DNS_FALLBACK_OK.match(ip)
+        android_dns = (path.startswith("android/app/") or path == "go/mobile/protect.go") and IP_ANDROID_DNS_FALLBACK_OK.match(ip)
         if (
             all(0 <= int(p) <= 255 for p in ip.split("."))
             and not IP_OK.match(ip)

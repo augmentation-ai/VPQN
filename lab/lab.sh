@@ -7,7 +7,7 @@ LAB="$(cd "$(dirname "$0")" && pwd)"
 BIN="${VPQN_BIN:-$HOME/vpqn-lab/bin}"
 RUN="${VPQN_RUN:-$HOME/vpqn-lab/run}"
 OFF="${VPQN_PORT_OFFSET:-0}"   # shift every lab port so several labs can run side by side
-HS="$BIN/headscale -c $RUN/hs/config.yaml"
+HS=("$BIN/headscale" -c "$RUN/hs/config.yaml")
 NODES="owner-laptop:owner:18601 kid-phone:kid:18602 living-room-tv:@tv:18603 home-exit:@exit:18604"
 
 render() { # template -> stdout: @RUN@/@LAB@ filled in, every lab port (13000-19999) shifted by OFF
@@ -40,8 +40,8 @@ up() {
   ports_free
   mkdir -p "$RUN"/{hs,pids,logs,ts}
   render "$LAB/headscale.yaml.tmpl" > "$RUN/hs/config.yaml"; render "$LAB/derp.yaml" > "$RUN/derp.yaml"
-  start headscale "$RUN/logs/headscale.log" $HS serve
-  for i in $(seq 50); do curl -fs http://127.0.0.1:$((18080+OFF))/health >/dev/null && break; sleep 0.2; done
+  start headscale "$RUN/logs/headscale.log" "${HS[@]}" serve
+  for _ in $(seq 50); do curl -fs http://127.0.0.1:$((18080+OFF))/health >/dev/null && break; sleep 0.2; done
   mkdir -p "$RUN/secrets"; chmod 700 "$RUN/secrets"
   for f in enroll admit; do [ -f "$RUN/secrets/$f" ] || ( umask 077; openssl rand -hex 32 > "$RUN/secrets/$f" ); done
   # Relay admission cache (DESIGN.md "Relay admission"): relay -> cache -> coordination server /verify.
@@ -54,7 +54,7 @@ up() {
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 -subj /CN=127.0.0.1 \
       -addext subjectAltName=IP:127.0.0.1 -keyout "$RUN/derpcert/127.0.0.1.key" -out "$RUN/derpcert/127.0.0.1.crt" 2>/dev/null; fi
   start_relay
-  for u in owner kid dev; do $HS users create "$u" >/dev/null 2>&1 || true; done
+  for u in owner kid dev; do "${HS[@]}" users create "$u" >/dev/null 2>&1 || true; done
   for spec in $NODES; do
     IFS=: read -r name user port <<<"$spec"
     d="$RUN/ts/$name"; mkdir -p "$d"
@@ -66,13 +66,15 @@ up() {
   for spec in $NODES; do
     IFS=: read -r name user port <<<"$spec"
     if [[ $user == @* ]]; then   # tagged device: owned by the owner group, no user identity
-      key=$($HS preauthkeys create --user "$(uid owner)" --tags "tag:${user#@}" --expiration 1h -o json | key_of)
+      key=$("${HS[@]}" preauthkeys create --user "$(uid owner)" --tags "tag:${user#@}" --expiration 1h -o json | key_of)
     else
-      key=$($HS preauthkeys create --user "$(uid "$user")" --expiration 1h -o json | key_of)
+      key=$("${HS[@]}" preauthkeys create --user "$(uid "$user")" --expiration 1h -o json | key_of)
     fi
+    local extra=()
+    if [ "$name" = home-exit ]; then extra+=(--advertise-exit-node); fi
     "$BIN/tailscale" --socket="$RUN/ts/$name/ts.sock" up --login-server=http://127.0.0.1:$((18080+OFF)) \
         --authkey="$key" --hostname="$name" --accept-dns=false --timeout=30s \
-        $([ "$name" = home-exit ] && echo --advertise-exit-node)
+        "${extra[@]}"
   done
   # Enrolment service (next to headscale) and a stand-in for the host product's link server.
   [ -f "$RUN/link-codes" ] || printf 'AAAA2222 alice\nBBBB3333 alice\nCCCC4444 alice\n' > "$RUN/link-codes"
@@ -95,14 +97,14 @@ start_relay1() {
   start derper "$RUN/logs/derper.log" "$BIN/derper" -a 127.0.0.1:$((13340+OFF)) -stun-port $((13478+OFF)) -http-port -1 \
       -certmode manual -certdir "$RUN/derpcert" -hostname 127.0.0.1 -c "$RUN/derper.json" -verify-client-url "${RELAY_VERIFY_URL:-http://127.0.0.1:$((18096+OFF))/}" -verify-client-url-fail-open=false
 }
-uid() { $HS users list -o json | python3 -c "import json,sys;print([u['id'] for u in json.load(sys.stdin) if u['name']=='$1'][0])"; }
+uid() { "${HS[@]}" users list -o json | python3 -c "import json,sys;print([u['id'] for u in json.load(sys.stdin) if u['name']=='$1'][0])"; }
 key_of() { python3 -c "import json,sys;print(json.load(sys.stdin)['key'])"; }
 
 down() { # stop only our PIDs, and wait until they are gone so their ports are free
   local ps=()
   for f in "$RUN"/pids/*.pid; do [ -f "$f" ] || continue
     p=$(cat "$f"); kill "$p" 2>/dev/null && ps+=("$p"); rm -f "$f"; done
-  for p in "${ps[@]}"; do for i in $(seq 50); do kill -0 "$p" 2>/dev/null || break; sleep 0.2; done
+  for p in "${ps[@]}"; do for _ in $(seq 50); do kill -0 "$p" 2>/dev/null || break; sleep 0.2; done
     kill -0 "$p" 2>/dev/null && kill -9 "$p" 2>/dev/null; done; return 0
 }
 ts() { local n="$1"; shift; "$BIN/tailscale" --socket="$RUN/ts/$n/ts.sock" "$@"; }
@@ -119,7 +121,7 @@ stop_pid() {
 case "${1:-}" in
   up) up ;; down) down ;;
   ts) shift; ts "$@" ;;
-  hs) shift; $HS "$@" ;;
+  hs) shift; "${HS[@]}" "$@" ;;
   reset) down; rm -rf "$RUN" ;;
   relay-restart) stop_pid derper; start_relay1 ;;
   relay2-restart) stop_pid derper2; start_relay2 ;;
@@ -129,7 +131,7 @@ case "${1:-}" in
   relay2-stop) stop_pid derper2 ;;
   relay2-start) start_relay2 ;;   # RELAY_VERIFY_URL picks the admission path
   hs-stop) kill "$(cat "$RUN/pids/headscale.pid")"; rm -f "$RUN/pids/headscale.pid" ;;
-  hs-start) start headscale "$RUN/logs/headscale.log" $HS serve
-            for i in $(seq 50); do curl -fs http://127.0.0.1:$((18080+OFF))/health >/dev/null && break; sleep 0.2; done ;;
+  hs-start) start headscale "$RUN/logs/headscale.log" "${HS[@]}" serve
+            for _ in $(seq 50); do curl -fs http://127.0.0.1:$((18080+OFF))/health >/dev/null && break; sleep 0.2; done ;;
   *) echo "usage: $0 up|down|reset|relay-restart|relay2-restart|relays-restart|relay-stop|relay-start|relay2-stop|relay2-start|hs-stop|hs-start|ts <node> <args>|hs <args>"; exit 2 ;;
 esac

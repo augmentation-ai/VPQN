@@ -61,7 +61,7 @@
   - *Independent trust.* `augsh` and `augshelld` no longer adopt the CA, issuer key or biometric key that the vault advertises. Vault mode requires `--ca-cert` and `--issuer-pub` (and `--bio-pub` for biometric verification); the vault's `ca-info` is only compared against those pins (`ErrTrustMismatch`), and every leaf the auto-rotator mints is verified against the pinned CA. `augsh` also verifies each capability token against the pinned issuer key before use.
   - *Same-descriptor credential reads.* Secret files are opened once (`O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC`) and every check (regular file, mode 0400/0600, owner, no extra hard links, size cap) runs on that descriptor, so a path swap between check and read cannot change what is read. Multi-line PEM keys now work (`ReadStrictSecretBytes`); the r1 single-line reader refused every PEM key, so `augsh --key` could not be used.
   - *Bounded ADB bridge.* `pkg/adb.Bridge` half-closes with a bounded wait and a 3 s drain grace, so a `CloseWrite` that blocks (TLS close_notify to a stalled peer) cannot hang the bridge. It is used by the loopback proxy, by `augsh adb` and by the daemon's ADB handler (the server-side analogue of the r1 client hang).
-- **License change:** AugShell is now GNU AGPL-3.0-or-later (never MIT). `LICENSE` carries the full AGPL-3.0 text; every source file, manifest and doc carries `SPDX-License-Identifier: AGPL-3.0-or-later`. Releases `v0.1.0-alpha`..`v0.4.0-alpha` were distributed under MIT and those copies stay MIT.
+- **License:** AugShell is available under GNU AGPL-3.0-or-later or a commercial license. See [LICENSE](LICENSE) and [LICENSING.md](LICENSING.md).
 - `augsh`: new live subcommands `whoami`, `run`/`exec`, `transfer`, `adb` over mandatory X25519MLKEM768 PQ-mTLS (peer from `--fleet/--peer` or `--addr/--server-id`; ports 22 and 5555 refused; loopback-only ADB bridge; 0600/0400 strict secret files).
 - `augshelld serve`: live augvaultd wiring (`--vault-unix` / `--vault-url` + `--vault-token-file`), pinned `--ca-cert`, static `--cert/--key/--issuer-pub` mode, `--bio-pub`, `--adb-target`; `--self-test-ca` is now lab-only and cannot be combined with vault/static flags.
 - `pkg/vault`: new `GET /v1/augshell/ca-info`, `POST /v1/augshell/issue-token`, vault-backed `AutoRotator`, `ResolveClient`, `ReadStrictSecretFile`.
@@ -83,14 +83,14 @@
 - Updated `cmd/augshelld` (`serve` PQ-mTLS daemon with `--sandbox-root`, `--require-dual-blake3`, `--audit-log`, graceful `SIGINT`/`SIGTERM` shutdown), `cmd/augsh` (`fleet-check`, `transfer-plan`), and added hardened reference `deploy/augshelld.service.example`.
 
 ## `v0.2.0-alpha` (2026-12-08) -- Phase 2 BLAKE3 Transfer, OS Sandbox & Vault Broker
-- Added `pkg/blake3`: pure Go `1.27.4` stdlib BLAKE3-256 implementation (`hash.Hash`) verified against official BLAKE3 test vectors (0 external dependencies).
+- Added `pkg/blake3`: pure Go `1.27.5` stdlib BLAKE3-256 implementation (`hash.Hash`) verified against official BLAKE3 test vectors (0 external dependencies).
 - Upgraded `pkg/transfer` & `pkg/proto`: dual SHA-256 + BLAKE3-256 chunk and whole-file manifest verification, `TransferFileParallel` bounded multiplexed streams over PQ mTLS, and Wi-Fi/5G mid-transfer drop resume proof.
 - Added `pkg/sandbox`: `ConfinedFS` (`os.Root` path jail refusing traversal, symlinks, FIFOs, and oversized reads) wired to `fs_read` RPC (`fs.read` scope), plus `ExecSandbox` (strict `exec.readonly` allowlist, scrubbed minimal env, process-group timeout termination, bounded output).
 - Added `pkg/vault`: local `augvaultd` / Hardware Keystore / WebAuthn broker client & server (`AF_UNIX` `0600` symlink-refusing socket or loopback-only HTTP) for `5-15m` cert minting, `<=60s` biometric step-up approvals, and audit receipt ingestion.
-- Updated `cmd/augsh` (`hash-blake3`, `sandbox-check`) and `cmd/augshelld` (`check-sandbox`); documented `Go 1.27.4` requirement explicitly in `README.md`.
+- Updated `cmd/augsh` (`hash-blake3`, `sandbox-check`) and `cmd/augshelld` (`check-sandbox`); documented `Go 1.27.5` requirement explicitly in `README.md`.
 
 ## `v0.1.0-alpha` (2026-12-08) -- Phase 1 Offline Preview
-- Pure Go `1.27.4` stdlib implementation (`0` external dependencies) with zero external dependencies.
+- Pure Go `1.27.5` stdlib implementation (`0` external dependencies) with zero external dependencies.
 - Added `pkg/pq`: mandatory TLS 1.3 `X25519MLKEM768` mTLS + hybrid `ML-KEM-768`/`X25519` KEM.
 - Added `pkg/cert`: ephemeral 5-15m CA with strict TTL bounds, 30s clock-skew guard, revocation, and `AutoRotator`.
 - Added `pkg/capability`: Ed25519-signed least-privilege tokens (`exec.readonly`, `fs.read`, `fs.put`, `svc.status`, `deploy.bundle`, `adb.logcat`, `adb.dumpsys`, `adb.install`, `adb.shell`, `exec.privileged`).

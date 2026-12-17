@@ -150,25 +150,24 @@ mkdir -p "$HOME/Library/Application Support/vpqn"
 
 ## Android (`vpqn.aar` & Standalone App)
 
-`vpqn-v0.2.0.aar` (`android/app/libs/vpqn.aar.gz`) is a `gomobile` library (`arm64-v8a` and `x86_64`, `minSdk 26`, Java package `vpqn.mobile`) bound to the exact released `go/` tree. You can also build the standalone zero-WebView Android VPN APK directly from **[android/](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/android/README.md)** via `./android/app/test.sh` and `./android/app/build.sh`.
+The [standalone Android app](android/README.md) uses the bundled `android/app/libs/vpqn.aar.gz` for both supported ABIs. Build the client from this checkout to include the updated Go core and VPN service bindings. The original v0.2.0 APKs predate this update.
 
-1. Download and verify `vpqn-v0.2.0.aar` (or build it yourself from this repo via `./android-aar.sh`):
+1. Extract and verify the bundled library (Android API 26+, Java package `vpqn.mobile`).
 
 ```bash
-curl -fLO https://github.com/augmentation-ai/VPQN/releases/download/v0.2.0/vpqn-v0.2.0.aar
-curl -fLO https://github.com/augmentation-ai/VPQN/releases/download/v0.2.0/SHA256SUMS
-grep "vpqn-v0.2.0.aar" SHA256SUMS | sha256sum -c -
+gzip -dc android/app/libs/vpqn.aar.gz > vpqn.aar
+sha256sum -c android/app/libs/vpqn.aar.sha256
 ```
 
-2. Copy `vpqn-v0.2.0.aar` into your Android module's `app/libs/` directory and add it to `app/build.gradle.kts`:
+2. Copy `vpqn.aar` into your Android module's `app/libs/` directory and add it to `app/build.gradle.kts`:
 
 ```kotlin
 dependencies {
-    implementation(files("libs/vpqn-v0.2.0.aar"))
+    implementation(files("libs/vpqn.aar"))
 }
 ```
 
-3. Ensure `android.permission.INTERNET` is present in your app manifest. `vpqn-v0.2.0.aar` declares
+3. Ensure `android.permission.INTERNET` is present in your app manifest. `vpqn.aar` declares
    `<uses-permission android:name="android.permission.INTERNET" />` inside its own `AndroidManifest.xml` (so Android
    Gradle Plugin merges it automatically); if you link resources manually with `aapt2` or want it explicit in your host
    `app/src/main/AndroidManifest.xml`, add:
@@ -241,7 +240,7 @@ alternate server** during sign-in) -> enter `https://coord.example.com`.
 
 ## Building From Source
 
-Requires **Go 1.27.5+** (VPQN `go/`) and **Go 1.27.4+** (AugShell `augshell/`):
+Requires **Go 1.27.5+** (VPQN `go/`) and **Go 1.27.5+** (AugShell `augshell/`):
 
 ```bash
 git clone https://github.com/augmentation-ai/VPQN.git

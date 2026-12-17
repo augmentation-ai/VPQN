@@ -9,7 +9,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 BASE="${1:-}"; fail=0
-REV="$(git rev-parse --verify HEAD^{commit})" || { echo "cannot resolve HEAD commit"; echo "PRESHIP: FAIL"; exit 1; }
+REV="$(git rev-parse --verify "HEAD^{commit}")" || { echo "cannot resolve HEAD commit"; echo "PRESHIP: FAIL"; exit 1; }
 step() { printf '%-60s' "$1"; shift; if out=$("$@" 2>&1); then echo PASS; else echo FAIL; echo "$out" | tail -15 | sed 's/^/    /'; fail=1; return 1; fi; }
 need() { # inputs: missing or unreadable means the gate cannot vouch for anything
   [ -n "$BASE" ] || { echo "usage: preship.sh BASE_REF|--root"; return 1; }
@@ -74,7 +74,7 @@ EOF
   fi
 }
 same_rev() {
-  [ "$(git rev-parse --verify HEAD^{commit})" = "$REV" ] || { echo "HEAD moved during preship (was ${REV:0:7})"; return 1; }
+  [ "$(git rev-parse --verify "HEAD^{commit}")" = "$REV" ] || { echo "HEAD moved during preship (was ${REV:0:7})"; return 1; }
   [ -z "$(git status --porcelain)" ] || { echo "work tree changed during preship"; return 1; }
 }
 step "inputs (base ref, deny files, clean tree, AAR)"          need || { echo "PRESHIP: FAIL"; exit 1; }

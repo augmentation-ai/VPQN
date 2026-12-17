@@ -45,27 +45,62 @@ const JoinTimeout = 60 * time.Second
 // joinTimeout is JoinTimeout; tests shorten it.
 var joinTimeout = JoinTimeout
 
-// Start joins the network. authKey may be "" (then the app opens the sign-in
-// page that the control server returns, which goes through the OIDC provider).
-// controlURL may be "" on a restart: the node uses the server it joined
-// before, and refuses to start if there is none. Stop may be called while
-// Start is still joining; Start then returns an error.
+// Start joins the network in userspace-only mode (no OS VPN). authKey may be ""
+// (then the app opens the sign-in page that the control server returns, which
+// goes through the OIDC provider). controlURL may be "" on a restart: the node
+// uses the server it joined before, and refuses to start if there is none. Stop
+// may be called while Start is still joining; Start then returns an error.
 func Start(dir, controlURL, authKey, hostname, tags string) error {
+	return startInternal(dir, controlURL, authKey, hostname, tags, false, -1, 0)
+}
+
+// StartWithTun joins the network and, when tunFd > 0, attaches that OS TUN file
+// descriptor (e.g. Android VpnService.Builder.establish().detachFd()) so OS
+// sockets (including browsers) route through VPQN without stock
+// Tailscale. Passing tunFd < 0 runs userspace-only mode identical to Start.
+// Passing tunFd == 0 fails closed. Ownership of tunFd (>0) transfers to this
+// call and is closed on every error path.
+func StartWithTun(dir, controlURL, authKey, hostname, tags string, tunFd int, mtu int) error {
+	if tunFd == 0 {
+		return errors.New("invalid tun fd: 0")
+	}
+	if tunFd < 0 {
+		return startInternal(dir, controlURL, authKey, hostname, tags, false, -1, 0)
+	}
+	return startInternal(dir, controlURL, authKey, hostname, tags, true, tunFd, mtu)
+}
+
+func startInternal(dir, controlURL, authKey, hostname, tags string, useTun bool, tunFd int, mtu int) error {
 	mu.Lock()
 	if node != nil {
 		mu.Unlock()
+		if useTun && tunFd > 0 {
+			vpqn.CloseRawFD(tunFd)
+		}
 		return errors.New("already started")
 	}
 	if joining != nil {
 		mu.Unlock()
+		if useTun && tunFd > 0 {
+			vpqn.CloseRawFD(tunFd)
+		}
 		return errors.New("busy: an earlier start is still finishing; try again")
 	}
 	ctx, c := context.WithCancel(context.Background())
 	me := &attempt{cancel: c}
 	joining = me
 	mu.Unlock()
-	cfg := vpqn.Config{Dir: dir, ControlURL: controlURL, AuthKey: authKey, Hostname: hostname,
-		PQMode: vpqn.PQRequire, JoinTimeout: joinTimeout}
+	cfg := vpqn.Config{
+		Dir:         dir,
+		ControlURL:  controlURL,
+		AuthKey:     authKey,
+		Hostname:    hostname,
+		PQMode:      vpqn.PQRequire,
+		JoinTimeout: joinTimeout,
+		UseTunFD:    useTun,
+		TunFD:       tunFd,
+		TunMTU:      mtu,
+	}
 	if tags != "" {
 		cfg.Tags = strings.Split(tags, ",")
 	}
@@ -190,6 +225,33 @@ func APIAddr() string {
 		return ""
 	}
 	return n.APIAddr()
+}
+
+// SelfIP returns this node's authenticated VPQN IPv4 address (100.x.y.z) or "".
+func SelfIP() string {
+	n, err := get()
+	if err != nil {
+		return ""
+	}
+	return n.SelfIP()
+}
+
+// TunActive reports whether the running node is attached to an OS TUN fd.
+func TunActive() bool {
+	n, err := get()
+	if err != nil {
+		return false
+	}
+	return n.TunActive()
+}
+
+// TunName returns the OS TUN interface name (e.g. "tun0") when TunActive is true.
+func TunName() string {
+	n, err := get()
+	if err != nil {
+		return ""
+	}
+	return n.TunName()
 }
 
 // CrashLog sends Go's crash report (a panic or fatal error with its stack)

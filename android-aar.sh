@@ -5,28 +5,42 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="${1:-$PWD/vpqn.aar}"
+[[ "$OUT" = /* ]] || OUT="$PWD/$OUT"
 : "${ANDROID_HOME:?set ANDROID_HOME to the Android SDK}" "${JAVA_HOME:?set JAVA_HOME to a JDK 17}"
 export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/28.1.13356709}"
 export GOTOOLCHAIN=local GOFLAGS=-p=4
 GOBIN="${GOBIN:-$HOME/.cache/vpqn-gobin}"; export GOBIN
 export PATH="$GOBIN:$JAVA_HOME/bin:$PATH"
-# Private scratch (mkdtemp: 0700, owned by us) directly under /tmp: Go records
-# gomobile's replace target in the library, so the path must say nothing about
-# the build host. The library is validated before it is published to OUT.
-W="$(mktemp -d /tmp/vpqn-aar.XXXXXXXX)"   # source only (small)
-V="$(mktemp -d)"                            # build output and checks (large; TMPDIR)
-trap 'rm -rf "$W" "$V"' EXIT
+# Keep sources, generated modules and build output inside TMPDIR.
+V="$(mktemp -d)"
+trap 'rm -rf "$V"' EXIT
 # Build exactly one immutable committed go/ tree, and record its exact tree SHA:
 # the pre-ship gate only accepts a library whose recorded tree matches the gated commit.
 [ -z "$(git -C "$HERE" status --porcelain -- go)" ] || { echo "go/ has uncommitted changes: commit first (stop)"; exit 3; }
 REV="$(git -C "$HERE" rev-parse --verify "${REV:-HEAD}^{commit}")"
 TREE="$(git -C "$HERE" rev-parse --verify "${REV}:go")"
-git -C "$HERE" archive "$REV" go | tar -x -C "$W" --strip-components=1
-cd "$W"
+# gomobile otherwise records an absolute replace path even with -trimpath.
+# Provide the committed tree as a versioned Go module via a private file proxy.
+MODULE=github.com/augmentation-ai/vpqn
+VERSION="v0.0.0-tree.$TREE"
+PROXY="$V/proxy/$MODULE/@v"
+mkdir -p "$PROXY" "$V/build"
+git -C "$HERE" archive --format=zip --prefix="$MODULE@$VERSION/" "$REV:go" > "$PROXY/$VERSION.zip"
+git -C "$HERE" show "$REV:go/go.mod" > "$PROXY/$VERSION.mod"
+printf '{"Version":"%s","Time":"%s"}\n' "$VERSION" "$(git -C "$HERE" show -s --format=%cI "$REV")" > "$PROXY/$VERSION.info"
+printf '%s\n' "$VERSION" > "$PROXY/list"
+cd "$V/build"
+cp "$PROXY/$VERSION.mod" go.mod
+go mod edit -module=vpqn-bind -require="$MODULE@$VERSION"
+git -C "$HERE" show "$REV:go/go.sum" > go.sum
+GOPROXY="file://$V/proxy,$(go env GOPROXY)"
+export GOPROXY
+export GONOSUMDB="$MODULE"
+go mod download "$MODULE"
 go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20261202152028-1141fba19917 golang.org/x/mobile/cmd/gobind@v0.0.0-20261202152028-1141fba19917
 go get golang.org/x/mobile/bind@v0.0.0-20261202152028-1141fba19917
 gomobile bind -target=android/arm64,android/amd64 -androidapi 26 -javapkg vpqn \
-  -trimpath -ldflags='-s -w' -o "$V/out.aar" ./mobile
+  -trimpath -ldflags='-s -w' -o "$V/out.aar" "$MODULE/mobile"
 # Inject android.permission.INTERNET into the AAR AndroidManifest.xml so Android Gradle Plugin
 # merges the required socket permission automatically into host apps that embed vpqn.aar.
 python3 -I - "$V/out.aar" <<'PY'
@@ -58,7 +72,10 @@ with zipfile.ZipFile(aar_path, "r") as zin, zipfile.ZipFile(tmp_path, "w") as zo
             if "android.permission.INTERNET" not in perms:
                 raise SystemExit("failed to verify android.permission.INTERNET in AAR AndroidManifest.xml")
             data = text.encode("utf-8")
-        zout.writestr(info, data, compress_type=info.compress_type)
+        # Keep the bundled AAR layout stable. gzip compresses the whole
+        # archive once, including the native libraries.
+        entry = zipfile.ZipInfo(info.filename, (2026, 1, 1, 0, 0, 0))
+        zout.writestr(entry, data, compress_type=zipfile.ZIP_STORED)
     if not saw_manifest:
         raise SystemExit("AndroidManifest.xml missing from built AAR")
 
@@ -69,6 +86,11 @@ unzip -p "$V/out.aar" AndroidManifest.xml | grep -q 'android.permission.INTERNET
 for abi in arm64-v8a x86_64; do
   unzip -p "$V/out.aar" "jni/$abi/libgojni.so" > "$V/lib-$abi.so" || { echo "missing jni/$abi/libgojni.so (stop)"; exit 3; }
   [ -s "$V/lib-$abi.so" ] || { echo "empty jni/$abi/libgojni.so (stop)"; exit 3; }
+  go version -m "$V/lib-$abi.so" > "$V/modules-$abi.txt"
+  grep -Fq "$MODULE"$'\t'"$VERSION" "$V/modules-$abi.txt" || { echo "unexpected VPQN module"; exit 3; }
+  if grep -q '=>' "$V/modules-$abi.txt"; then
+    echo "unexpected module replacement in $abi"; exit 3
+  fi
   strings "$V/lib-$abi.so" > "$V/strings-$abi.txt"
   if grep -nE '/srv/|/home/|/Users/|[A-Za-z]:\\Users' "$V/strings-$abi.txt" > "$V/leak-$abi.txt"; then
     echo "build host path in jni/$abi/libgojni.so: $(wc -l < "$V/leak-$abi.txt") line(s) (stop)"; exit 3
@@ -97,8 +119,8 @@ public final class AarApiSmoke {
 EOF
 javac -cp "$V/classes.jar" -d "$V" "$V/AarApiSmoke.java" || { echo "AAR API compile check failed (stop)"; exit 3; }
 # If Android build-tools (aapt2 + d8) and android.jar are available, verify manifest merge + dexing cleanly.
-BT_DIR="$(ls -d "$ANDROID_HOME/build-tools/"* 2>/dev/null | sort -V | tail -n1 || true)"
-PLAT_JAR="$(ls "$ANDROID_HOME/platforms/"android-*/android.jar 2>/dev/null | sort -V | tail -n1 || true)"
+BT_DIR="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -n1 || true)"
+PLAT_JAR="$(find "$ANDROID_HOME/platforms" -mindepth 2 -maxdepth 2 -name android.jar 2>/dev/null | sort -V | tail -n1 || true)"
 if [ -n "$BT_DIR" ] && [ -x "$BT_DIR/aapt2" ] && [ -x "$BT_DIR/d8" ] && [ -f "$PLAT_JAR" ]; then
   mkdir -p "$V/blank-app/dex"
   unzip -p "$V/out.aar" AndroidManifest.xml > "$V/blank-app/aar-manifest.xml"

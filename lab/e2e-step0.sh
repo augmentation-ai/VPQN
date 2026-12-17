@@ -10,6 +10,8 @@ fails=0
 check() { local n="$1"; shift; if "$@" >/dev/null 2>&1; then echo "PASS  $n"; else echo "FAIL  $n"; fails=$((fails+1)); fi; }
 show() { echo "----- $*"; }
 pids=()
+# Invoked indirectly by a trap or callback.
+# shellcheck disable=SC2329
 cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null; done; }
 trap cleanup EXIT
 link() { # name code -> starts `vpqn link` in the background
@@ -17,9 +19,11 @@ link() { # name code -> starts `vpqn link` in the background
   setsid "$BIN/vpqn" link --dir "$d" --link-base "$LINK" --allow-insecure-loopback --code "$2" --hostname "$1" --pq require > "$RUN/logs/link-$1.log" 2>&1 < /dev/null &
   pids+=($!)
 }
+# Invoked indirectly by a trap or callback.
+# shellcheck disable=SC2329
 running() { "$BIN/vpqn" devices --dir "$RUN/link/$1" >/dev/null 2>&1; }
 hsnodes() { $L hs nodes list -o json; }
-wait_for() { local t=$1; shift; for i in $(seq $((t*5))); do "$@" >/dev/null 2>&1 && return 0; sleep 0.2; done; return 1; }
+wait_for() { local t=$1; shift; for _ in $(seq $((t*5))); do "$@" >/dev/null 2>&1 && return 0; sleep 0.2; done; return 1; }
 
 show "alice links her PC with code AAAA-2222 (the existing link step, nothing else)"
 t0=$(date +%s.%N); link alice-pc AAAA-2222
@@ -49,6 +53,8 @@ check "PC to phone is post-quantum (X25519MLKEM768)" grep -q '"pq": true' "$RUN/
 show "alice unlinks her phone"
 t0=$(date +%s); "$BIN/vpqn" unlink --dir "$RUN/link/alice-phone" > "$RUN/unlink.out" 2>&1; ul=$?; sed 's/^/  /' "$RUN/unlink.out"
 check "unlink succeeds and the node confirms it left" bash -c "[ $ul = 0 ] && grep -q '\"left\": true' '$RUN/unlink.out'"
+# Invoked indirectly by a trap or callback.
+# shellcheck disable=SC2329
 gone() { ! $L hs nodes list -o json | python3 -c "import json,sys;sys.exit(0 if any(n['given_name']=='alice-phone' for n in json.load(sys.stdin)) else 1)"; }
 wait_for 60 gone; echo "  node removed from the coordination server after $(( $(date +%s)-t0 )) s"
 check "unlink removed the phone's node within 60 s" gone

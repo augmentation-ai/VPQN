@@ -649,7 +649,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "info":
 		fmt.Fprintf(stdout, "augsh %s\n", version)
-		fmt.Fprintln(stdout, "license: GNU AGPL-3.0-or-later (prior v0.1..v0.4 releases remain MIT for those copies)")
+		fmt.Fprintln(stdout, "license: GNU AGPL-3.0-or-later")
 		fmt.Fprintln(stdout, "transport: TLS 1.3 + X25519MLKEM768 mandatory PQ mTLS")
 		fmt.Fprintln(stdout, "auth: ephemeral X.509 certs (5-15m TTL) + Ed25519 capability tokens + augvaultd AF_UNIX/loopback broker")
 		fmt.Fprintln(stdout, "step-up: <=60s hardware Ed25519 biometric assertion bound to exact SHA-256")

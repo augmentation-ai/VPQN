@@ -24,6 +24,8 @@ import (
 	"tailscale.com/client/local"
 	"tailscale.com/ipn"
 	"tailscale.com/tsnet"
+
+	"github.com/tailscale/wireguard-go/tun"
 )
 
 // ErrNeedsKey means a keyless restart found saved state that provably never
@@ -67,6 +69,13 @@ type Config struct {
 	// single-use key if this node has no saved state: the link-token path
 	// (DESIGN.md "Enrolment"). It is never called once the node has joined.
 	Enroll func(ctx context.Context) (controlURL, authKey string, err error)
+	// UseTunFD attaches an OS-managed TUN file descriptor (e.g. Android
+	// VpnService.Builder.establish().detachFd()) to tsnet.Server.Tun so OS
+	// sockets (including browsers) route over VPQN without stock
+	// Tailscale. Ownership of TunFD transfers to Start (closed on error too).
+	UseTunFD bool
+	TunFD    int
+	TunMTU   int
 }
 
 // Node is a running app instance on the network.
@@ -96,10 +105,26 @@ type Node struct {
 	lastHeal       time.Time
 	lastHealReason string
 	proxyOn        bool
+	tunMode        bool
+	tunName        string
 }
 
 // Start joins the network and starts the PQ listener, the watcher and the local API.
 func Start(ctx context.Context, c Config) (*Node, error) {
+	fdOwned := c.UseTunFD && c.TunFD > 0
+	var tunDev tun.Device
+	tunHandedToSrv := false
+	defer func() {
+		if fdOwned {
+			CloseRawFD(c.TunFD)
+		}
+		if tunDev != nil && !tunHandedToSrv {
+			_ = tunDev.Close()
+		}
+	}()
+	if c.UseTunFD && c.TunFD <= 0 {
+		return nil, fmt.Errorf("vpqn: invalid tun fd %d", c.TunFD)
+	}
 	if c.Dir == "" || c.Hostname == "" {
 		return nil, errors.New("vpqn: Dir and Hostname are required")
 	}
@@ -190,11 +215,22 @@ func Start(ctx context.Context, c Config) (*Node, error) {
 		}
 	}
 	n := &Node{cfg: c, Left: make(chan struct{}), LoggedOut: make(chan struct{}), closed: make(chan struct{})}
+	if c.UseTunFD {
+		fdOwned = false // openTunFD takes ownership and closes on error
+		dev, tname, terr := openTunFD(c.TunFD, c.TunMTU)
+		if terr != nil {
+			return nil, terr
+		}
+		tunDev = dev
+		n.tunMode = true
+		n.tunName = tname
+	}
 	n.srv = &tsnet.Server{
 		Dir: filepath.Join(c.Dir, "tsnet"), Hostname: c.Hostname, ControlURL: c.ControlURL,
 		AuthKey: c.AuthKey, AdvertiseTags: c.Tags, Ephemeral: c.Ephemeral, Logf: c.Logf,
-		UserLogf: c.Logf,
+		UserLogf: c.Logf, Tun: tunDev,
 	}
+	tunHandedToSrv = true
 	joinCtx, joinStop := ctx, context.CancelFunc(func() {})
 	if c.JoinTimeout > 0 {
 		joinCtx, joinStop = context.WithTimeoutCause(ctx, c.JoinTimeout, errJoinTimeout)
@@ -215,6 +251,9 @@ func Start(ctx context.Context, c Config) (*Node, error) {
 	joinStop()
 	if err != nil {
 		n.srv.Close()
+		if tunDev != nil {
+			_ = tunDev.Close()
+		}
 		if loginAsked {
 			if neverJoined(c.Dir) {
 				return nil, ErrNeedsKey
@@ -461,6 +500,39 @@ func (n *Node) Leave() error {
 // APIAddr is where the local API listens.
 func (n *Node) APIAddr() string { return n.api.Addr().String() }
 
+// SelfIP returns this node's authenticated VPQN IPv4 address (100.x.y.z) or "".
+func (n *Node) SelfIP() string {
+	if n == nil || n.srv == nil {
+		return ""
+	}
+	if v4, _ := n.srv.TailscaleIPs(); v4.IsValid() {
+		return v4.String()
+	}
+	if n.lc != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if st, err := n.lc.StatusWithoutPeers(ctx); err == nil && st != nil {
+			for _, ip := range st.TailscaleIPs {
+				if ip.Is4() {
+					return ip.String()
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// TunActive reports whether this node is attached to an OS TUN file descriptor.
+func (n *Node) TunActive() bool { return n != nil && n.tunMode }
+
+// TunName returns the OS TUN interface name when TunActive is true (e.g. "tun0").
+func (n *Node) TunName() string {
+	if n == nil {
+		return ""
+	}
+	return n.tunName
+}
+
 // CertFingerprint is this node's PQ listener certificate pin.
 func (n *Node) CertFingerprint() string { return Fingerprint(n.cert.Certificate[0]) }
 
@@ -676,7 +748,14 @@ func (n *Node) serveAPI() error {
 		j(w, map[string]string{"socks5": addr, "username": user, "password": pass}, err)
 	})
 	mux.HandleFunc("GET /v1/self", func(w http.ResponseWriter, r *http.Request) {
-		j(w, map[string]any{"hostname": n.cfg.Hostname, "pq_port": n.cfg.PQPort, "pq_cert_sha256": n.CertFingerprint()}, nil)
+		j(w, map[string]any{
+			"hostname":       n.cfg.Hostname,
+			"pq_port":        n.cfg.PQPort,
+			"pq_cert_sha256": n.CertFingerprint(),
+			"self_ip":        n.SelfIP(),
+			"tun_active":     n.TunActive(),
+			"tun_name":       n.TunName(),
+		}, nil)
 	})
 	mux.HandleFunc("POST /v1/pqcheck", func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(io.LimitReader(r.Body, 512))

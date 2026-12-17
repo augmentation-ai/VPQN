@@ -10,10 +10,19 @@ fails=0
 check() { local n="$1"; shift; if "$@" >/dev/null 2>&1; then echo "PASS  $n"; else echo "FAIL  $n"; fails=$((fails+1)); fi; }
 show() { echo "----- $*"; }
 # Both helpers are bounded by wall-clock seconds, not attempts (a failing probe can take seconds each).
-wait_for() { local end=$((SECONDS+$1)); shift; while [ $SECONDS -lt $end ]; do "$@" >/dev/null 2>&1 && return 0; sleep 0.5; done; return 1; }
-stays_down() { local end=$((SECONDS+$1)); shift; while [ $SECONDS -lt $end ]; do "$@" >/dev/null 2>&1 && return 1; sleep 0.5; done; return 0; }
+wait_for() { local end=$((SECONDS+$1)); shift; while [ "$SECONDS" -lt "$end" ]; do "$@" >/dev/null 2>&1 && return 0; sleep 0.5; done; return 1; }
+# Invoked indirectly by a trap or callback.
+# shellcheck disable=SC2329
+stays_down() { local end=$((SECONDS+$1)); shift; while [ "$SECONDS" -lt "$end" ]; do "$@" >/dev/null 2>&1 && return 1; sleep 0.5; done; return 0; }
 pids=()
-trap 'for p in "${pids[@]}"; do kill $p 2>/dev/null; done; [ -f "$RUN/pids/headscale.pid" ] || $L hs-start >/dev/null 2>&1' EXIT
+# Invoked indirectly by a trap or callback.
+# shellcheck disable=SC2329
+cleanup() {
+  local p
+  for p in "${pids[@]}"; do kill "$p" 2>/dev/null; done
+  [ -f "$RUN/pids/headscale.pid" ] || "$L" hs-start >/dev/null 2>&1
+}
+trap cleanup EXIT
 owner_id=$($L hs users list -o json | python3 -c "import json,sys;print([u['id'] for u in json.load(sys.stdin) if u['name']=='owner'][0])")
 app() { # name [env...]: a tagged app instance from a single-use key
   local n=$1; shift; local d="$RUN/step1/$n"; rm -rf "$d"; mkdir -p "$d"; chmod 700 "$d"
@@ -27,8 +36,9 @@ app s1-relayed TS_DEBUG_ALWAYS_USE_DERP=true
 wait_for 30 test -f "$RUN/step1/s1-client/api.addr"; wait_for 30 test -f "$RUN/step1/s1-relayed/api.addr"; rm -f "$RUN"/step1/*/authkey
 ip=$($L hs nodes list -o json | python3 -c "import json,sys;print([n['ip_addresses'][0] for n in json.load(sys.stdin) if n['given_name']=='s1-relayed'][0])")
 nk=$($L hs nodes list -o json | python3 -c "import json,sys;print([n['node_key'] for n in json.load(sys.stdin) if n['given_name']=='s1-relayed'][0])")
+# Invoked indirectly by a trap or callback.
+# shellcheck disable=SC2329
 through_relay() { local s=$SECONDS; timeout 8 "$BIN/vpqn" pqcheck --dir "$RUN/step1/s1-client" "$ip:8443" > "$RUN/pq-last.json" 2>&1; local rc=$?; echo "    [probe $((SECONDS-s))s rc=$rc $(grep -o '"pq": [a-z]*\|"error": "[^"]*' "$RUN/pq-last.json" | head -1)]" >> "$RUN/logs/step1-probes.log"; grep -q '"pq": true' "$RUN/pq-last.json"; }
-admitted_log() { grep -c "$1" "$RUN/logs/admit.log"; }
 
 show "baseline: coordination server up"
 check "relayed device reachable through the lab relay (PQ)" wait_for 30 through_relay

@@ -12,7 +12,7 @@ You may use, study, modify, and redistribute it under those terms. If you distri
 
 Organizations that wish to embed, OEM-bundle, or redistribute the VPQN Android client without GNU AGPL-3.0-or-later source-disclosure obligations may obtain a commercial license from Augmentation AI, the copyright holder and maintainer.
 
-Contact: `hello@augmentationai.com` (subject: `VPQN Android Commercial License`) or visit `https://augmentationai.com`.
+Contact: `admin@augmentationai.com` (subject: `VPQN Android Commercial License`) or visit `https://augmentationai.com`.
 
 ## 3. Third-party notices
 

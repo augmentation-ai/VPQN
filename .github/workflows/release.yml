@@ -55,18 +55,26 @@ jobs:
             archive: tar.gz
             augshell: true
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go/go.mod
-      - name: Determine release tag
-        id: meta
+          cache: false
+      - name: Validate release tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          tag="$GITHUB_REF_NAME"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            tag="$INPUT_TAG"
           fi
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
+            echo "::error::Expected a version tag such as v1.2.3 or v1.2.3-rc.1"
+            exit 1
+          fi
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
       - name: Build stripped binaries
         working-directory: go
         env:
@@ -74,7 +82,7 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
         run: |
-          STAGE="../stage/vpqn-${{ steps.meta.outputs.tag }}-${{ matrix.target }}"
+          STAGE="../stage/vpqn-${RELEASE_TAG}-${{ matrix.target }}"
           mkdir -p "$STAGE"
           for bin in vpqn vpqn-admit vpqn-enroll; do
             go build -trimpath -ldflags="-s -w -buildid=" -o "$STAGE/${bin}${{ matrix.ext }}" "./cmd/${bin}"
@@ -94,7 +102,7 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
         run: |
-          STAGE="../stage/augshell-${{ steps.meta.outputs.tag }}-${{ matrix.target }}"
+          STAGE="../stage/augshell-${RELEASE_TAG}-${{ matrix.target }}"
           mkdir -p "$STAGE"
           for bin in augsh augshelld augsh-ops; do
             go build -trimpath -ldflags="-s -w -buildid=" -o "$STAGE/${bin}" "./cmd/${bin}"
@@ -108,22 +116,22 @@ jobs:
         if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
         run: |
           set -euo pipefail
-          "./stage/vpqn-${{ steps.meta.outputs.tag }}-${{ matrix.target }}/vpqn" --help >/dev/null
-          "./stage/augshell-${{ steps.meta.outputs.tag }}-${{ matrix.target }}/augsh" version >/dev/null
+          "./stage/vpqn-${RELEASE_TAG}-${{ matrix.target }}/vpqn" --help >/dev/null
+          "./stage/augshell-${RELEASE_TAG}-${{ matrix.target }}/augsh" version >/dev/null
       - name: Package archive
         run: |
           mkdir -p artifacts
-          NAME="vpqn-${{ steps.meta.outputs.tag }}-${{ matrix.target }}"
+          NAME="vpqn-${RELEASE_TAG}-${{ matrix.target }}"
           if [ "${{ matrix.archive }}" = "zip" ]; then
             (cd stage && zip -rq "../artifacts/${NAME}.zip" "${NAME}")
           else
             tar --sort=name --mtime='UTC 2026-01-01' --owner=0 --group=0 --numeric-owner -C stage -czf "artifacts/${NAME}.tar.gz" "${NAME}"
           fi
           if [ "${{ matrix.augshell }}" = "true" ]; then
-            AS_NAME="augshell-${{ steps.meta.outputs.tag }}-${{ matrix.target }}"
+            AS_NAME="augshell-${RELEASE_TAG}-${{ matrix.target }}"
             tar --sort=name --mtime='UTC 2026-01-01' --owner=0 --group=0 --numeric-owner -C stage -czf "artifacts/${AS_NAME}.tar.gz" "${AS_NAME}"
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-${{ matrix.target }}
           path: artifacts/*
@@ -131,11 +139,12 @@ jobs:
   publish:
     name: Assemble SHA256SUMS and draft release
     needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: all-artifacts
           merge-multiple: true
@@ -143,10 +152,14 @@ jobs:
         working-directory: all-artifacts
         run: |
           set -euo pipefail
-          sha256sum vpqn-* augshell-* > SHA256SUMS
+          # Only desktop archives are eligible for release. Debug APKs stay local.
+          shopt -s nullglob
+          archives=(vpqn-*.tar.gz vpqn-*.zip augshell-*.tar.gz)
+          (( ${#archives[@]} > 0 ))
+          sha256sum "${archives[@]}" > SHA256SUMS
           cat SHA256SUMS
       - name: Upload combined checksums artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-checksums
           path: all-artifacts/SHA256SUMS
@@ -162,7 +175,8 @@ jobs:
             echo "Release ${TAG} already exists (published or draft); skipping duplicate draft creation (verified artifacts uploaded to workflow run)."
             exit 0
           fi
-          gh release create "$TAG" all-artifacts/* \
+          shopt -s nullglob
+          gh release create "$TAG" all-artifacts/{vpqn-*.tar.gz,vpqn-*.zip,augshell-*.tar.gz,SHA256SUMS} \
             --repo "$GITHUB_REPOSITORY" \
             --draft \
             --title "VPQN ${TAG}" \

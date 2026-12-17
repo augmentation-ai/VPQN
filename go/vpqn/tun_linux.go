@@ -20,6 +20,7 @@ func openTunFD(fd int, mtu int) (tun.Device, string, error) {
 	if mtu <= 0 {
 		mtu = DefaultTunMTU
 	}
+	// wireguard-go owns fd from this call onward and closes it on error.
 	dev, name, err := tun.CreateUnmonitoredTUNFromFD(fd)
 	if err != nil {
 		return nil, "", fmt.Errorf("vpqn: attach tun fd %d: %w", fd, err)

@@ -20,10 +20,23 @@ bash app/test.sh
 
 # Build offline unsigned + debug APKs and run aapt2 manifest checks
 bash app/build.sh
+```
 
-# Run strict public-scrub audit across source + built APK
-bash tools/scrub_gate.sh app/out/vpqn-android-1.0.0-debug.apk
+The debug APK is for local testing only. The release workflow accepts desktop archives only. The client uses Android's underlying network DNS servers for bootstrap and keeps Cloudflare and Quad9 as fallbacks while socket protection is active.
 
-# Full offline verification suite (unit tests, APK build, aapt2, scrub, APPLY/ROLLBACK, mutants)
-bash tools/run_all.sh
+To rebuild the bundled library from the repository root, set `JAVA_HOME` and `ANDROID_HOME` for JDK 17, Android SDK 35 and NDK 28.1.13356709. Use Go 1.27.5. Run `bash android-aar.sh "$PWD/vpqn.aar"` with a clean committed Go tree. The script records the source tree and SHA-256 in `vpqn.aar.source`. Verify both native libraries before refreshing the bundle.
+
+```bash
+set -e
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+for abi in arm64-v8a x86_64; do
+  unzip -p vpqn.aar "jni/$abi/libgojni.so" > "$work/$abi.so"
+  go version -m "$work/$abi.so"
+  govulncheck -mode=binary "$work/$abi.so"
+done
+gzip -n -9 -c vpqn.aar > android/app/libs/vpqn.aar.gz
+sha256sum vpqn.aar > android/app/libs/vpqn.aar.sha256
+bash android/app/test.sh
+bash android/app/build.sh
 ```

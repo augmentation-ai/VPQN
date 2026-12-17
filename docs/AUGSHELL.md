@@ -1,6 +1,6 @@
 # AugShell (`augshell/`): Post-Quantum Remote Shell & File Transfer
 
-[AugShell](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/augshell/README.md) is bundled directly under `augshell/` as a standalone, zero-third-party-dependency Go `1.27.4+` stdlib sub-package of VPQN, dual-licensed under the **GNU AGPL v3.0 or later** and the Augmentation AI **Commercial License** matching [VPQN LICENSING.md](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/LICENSING.md) (see [augshell/LICENSING.md](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/augshell/LICENSING.md)).
+[AugShell](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/augshell/README.md) is bundled directly under `augshell/` as a standalone, zero-third-party-dependency Go `1.27.5+` stdlib sub-package of VPQN, dual-licensed under the **GNU AGPL v3.0 or later** and the Augmentation AI **Commercial License** matching [VPQN LICENSING.md](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/LICENSING.md) (see [augshell/LICENSING.md](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/augshell/LICENSING.md)).
 
 OpenSSH (`sshd.service` on TCP port `22`) is **never** modified, disabled, or replaced; AugShell runs side-by-side as an overlay-only control plane.
 

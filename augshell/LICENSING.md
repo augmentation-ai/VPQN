@@ -13,4 +13,4 @@ Organizations that wish to embed or operate AugShell without AGPL obligations ma
 
 ## 3. Third-party code
 
-AugShell depends solely on the Go `1.27.4` standard library (`zero` external Go modules).
+AugShell depends solely on the Go `1.27.5` standard library (`zero` external Go modules).

@@ -3,7 +3,7 @@
 
 // Package pq provides post-quantum hybrid X25519MLKEM768 mutual TLS configs
 // and direct FIPS 203 ML-KEM-768 + X25519 hybrid key agreement bound to
-// VPQN/AugNet node identities using pure Go 1.27.4 stdlib cryptography.
+// VPQN/AugNet node identities using pure Go 1.27.5 stdlib cryptography.
 package pq
 
 import (

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # AugShell Architecture
 
-## Package Map (`github.com/augmentation-ai/augshell`, Pure Go 1.27.4 Stdlib)
+## Package Map (`github.com/augmentation-ai/augshell`, Pure Go 1.27.5 Stdlib)
 
 ```text
 augshell/
@@ -12,7 +12,7 @@ augshell/
   ARCHITECTURE.md          # Package layout & roadmap
   SECURITY.md              # Disclosure & pre-audit notice
   CHANGELOG.md             # Release history
-  go.mod                   # Zero external dependencies (Go 1.27.4 stdlib only)
+  go.mod                   # Zero external dependencies (Go 1.27.5 stdlib only)
   pkg/
     pq/                    # ML-KEM-768 + X25519 hybrid KEM & mandatory X25519MLKEM768 mTLS
     cert/                  # Ephemeral 5-15m CA, clock-skew guard, revocation & auto-rotator

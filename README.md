@@ -29,7 +29,7 @@ grep -F "  $as_pkg.tar.gz" SHA256SUMS | sha256sum -c -
 tar -xzf "$as_pkg.tar.gz" && install -Dm755 "$as_pkg/augsh" "$HOME/.local/bin/augsh" && install -Dm755 "$as_pkg/augshelld" "$HOME/.local/bin/augshelld"
 
 # 3. Verify locally without joining a network yet
-vpqn --help && augsh info
+"$HOME/.local/bin/vpqn" --help && "$HOME/.local/bin/augsh" info
 ```
 
 ## Linux quickstart
@@ -97,17 +97,17 @@ Confirm `"pq": true` and `X25519MLKEM768` in the handshake response. For the rel
 | **Relay admission** | Self-hosted `derper` + fail-closed `vpqn-admit` cache survives coordinator outages while refusing revoked keys |
 | **Zero third-party relays** | Configure Headscale with your own DERP map and no upstream relay URLs |
 | **Embeddable runtime** | User-space `tsnet` CLI (`vpqn`) + Android `vpqn.aar` & native VPN client (`android/`) — no root VPN driver required |
-| **Post-quantum remote execution (`augshell/`)** | Pure Go `1.27.4+` stdlib (`0` third-party deps): `X25519MLKEM768` mTLS, `AF_UNIX` `SO_PEERCRED` 10-min auto-rotating ephemeral certs, capability scopes + hardware biometric step-up, SHA-256 hash-chained audit log |
+| **Post-quantum remote execution (`augshell/`)** | Pure Go `1.27.5+` stdlib (`0` third-party deps): `X25519MLKEM768` mTLS, `AF_UNIX` `SO_PEERCRED` 10-min auto-rotating ephemeral certs, capability scopes + hardware biometric step-up, SHA-256 hash-chained audit log |
 | **Release gate** | `scripts/preship.sh --root` (`go vet`, full `go test`, standalone boundary, bound `.aar` parity) |
 
 ## AugShell: Post-Quantum mTLS Remote Shell & File Transfer (`augshell/`)
 
-VPQN `v0.2.0` ships [AugShell](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/augshell/README.md) (`augshell/`), a zero-dependency Go `1.27.4+` stdlib remote shell, chunked transfer, and Auto-ADB suite (`0.2.0`, replacing pre-release `0.5.0-alpha`) designed to run side-by-side with OpenSSH over VPQN peer identities (while keeping OpenSSH intact on port `22` as an independent break-glass path):
+VPQN `v0.2.0` ships [AugShell](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/augshell/README.md) (`augshell/`), a zero-dependency Go `1.27.5+` stdlib remote shell, chunked transfer, and Auto-ADB suite (`0.2.0`, replacing pre-release `0.5.0-alpha`) designed to run side-by-side with OpenSSH over VPQN peer identities (while keeping OpenSSH intact on port `22` as an independent break-glass path):
 
 - **Post-quantum `X25519MLKEM768` mTLS (`pkg/pq`, `pkg/proto`):** Mandatory TLS 1.3 (`crypto/tls` + FIPS 203 `crypto/mlkem`) bound to VPQN overlay peers (`100.64.0.0/10` or loopback self-test) with classical fallback disabled and non-SSH/ADB ports (`8443` instead of `22` or `5555`).
 - **`SO_PEERCRED`-verified ephemeral certs with 10-minute auto-rotation (`pkg/vault`, `pkg/cert`):** `augsh` and `augshelld` obtain short-lived X.509 leaf certificates from a local `0600` `AF_UNIX` vault broker verified on every connection with kernel `SO_PEERCRED` + socket ownership checks; `AutoRotator` refreshes certificates every 10 minutes with zero dropped connections.
 - **Least-privilege capabilities, biometric step-up & tamper-evident audit (`pkg/capability`, `pkg/biometric`, `pkg/audit`):** Read-only scopes (`exec.readonly`, `fs.read`, `svc.status`) rotate automatically while privileged mutations (`fs.put`, `deploy.bundle`, `adb.install`, `exec.privileged`) require a `<= 60s` replay-protected Ed25519 biometric/hardware assertion pinned to the exact command or BLAKE3-256 payload digest. Every allow/deny event appends to an immutable SHA-256 hash-chained JSONL log (`augsh audit-verify`).
-- **Dual-licensed, zero external dependencies:** Nested module [augshell/go.mod](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/augshell/go.mod) depends solely on the Go `1.27.4+` standard library and ships under the same Dual License (`AGPL-3.0-or-later` + Commercial License; see [augshell/LICENSING.md](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/augshell/LICENSING.md) and [LICENSING.md](LICENSING.md)).
+- **Dual-licensed, zero external dependencies:** Nested module [augshell/go.mod](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/augshell/go.mod) depends solely on the Go `1.27.5+` standard library and ships under the same Dual License (`AGPL-3.0-or-later` + Commercial License; see [augshell/LICENSING.md](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/augshell/LICENSING.md) and [LICENSING.md](LICENSING.md)).
 
 See **[docs/AUGSHELL.md](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/docs/AUGSHELL.md)** and **[augshell/deploy/](https://github.com/augmentation-ai/VPQN/tree/v0.2.0/augshell/deploy)** for hardened systemd/vault templates and Linux firewall/`ts-input` coexistence setup.
 
@@ -144,14 +144,14 @@ See **[docs/AUGSHELL.md](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/doc
 | **Linux (`x86_64`, `arm64`)** | `vpqn-v0.2.0-{x86_64,aarch64}-unknown-linux-gnu.tar.gz` + `augshell-v0.2.0-{x86_64,aarch64}-unknown-linux-gnu.tar.gz` | Static stripped binaries (`vpqn`, `vpqn-admit`, `vpqn-enroll`, `augsh`, `augshelld`, `augsh-ops`), verified `-trimpath` |
 | **Windows PC (`x86_64`)** | `vpqn-v0.2.0-x86_64-pc-windows-msvc.zip` | Stripped `vpqn.exe`, `vpqn-admit.exe`, `vpqn-enroll.exe` (cross-built; see `INSTALL.md`; AugShell requires POSIX `O_NOFOLLOW`/process-group confinement) |
 | **macOS (Apple Silicon & Intel)** | `vpqn-v0.2.0-{aarch64,x86_64}-apple-darwin.tar.gz` + `augshell-v0.2.0-{aarch64,x86_64}-apple-darwin.tar.gz` | Stripped CLI/daemon targets (cross-built; see `INSTALL.md` quarantine note) |
-| **Android (`arm64-v8a`, `x86_64`)** | Standalone client (`android/`) + `vpqn.aar` (`vpqn-v0.2.0.aar` / `android/app/libs/vpqn.aar.gz`) | `gomobile` library (`arm64-v8a`, `x86_64`) + standalone native Android VPN app (`targetSdk 35`, zero WebView) |
+| **Android (`arm64-v8a`, `x86_64`)** | Standalone client (`android/`) + `vpqn.aar` (`android/app/libs/vpqn.aar.gz`) | `gomobile` library (`arm64-v8a`, `x86_64`) + standalone native Android VPN app (`targetSdk 35`, zero WebView) |
 | **Stock Tailscale clients** | Standard Tailscale app / CLI | Joins any VPQN coordinator with `--login-server=https://coord.example.com` |
 
 ## Build Into Your App
 
 - **Desktop / Server:** run the `vpqn` binary as a local sidecar and talk to its authenticated loopback API (`api.addr`
   + `api.token` inside `--dir`) or SOCKS5 proxy, and pair nodes with `augsh` / `augshelld`.
-- **Android:** use the standalone client in **[android/](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/android/README.md)** or embed `vpqn.aar` (`go/mobile`; see **[INSTALL.md](INSTALL.md#android-vpqnaar--standalone-app)**).
+- **Android:** use the standalone client in **[android/](android/README.md)** or embed `vpqn.aar` (`go/mobile`; see **[INSTALL.md](INSTALL.md#android-vpqnaar--standalone-app)**).
 - **Zero-touch enrolment:** mount `linknet.Handler` on your device-link server or run `vpqn-enroll` so users never see
   or type a pre-auth key; unlinking removes the node cleanly.
 

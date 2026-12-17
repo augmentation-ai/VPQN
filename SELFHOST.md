@@ -149,7 +149,7 @@ lab/lab.sh up && lab/e2e.sh && lab/lab.sh down
 
 Once two Linux peers are connected over VPQN, you can optionally enable **AugShell** (`augshell/`) side-by-side with OpenSSH (`sshd.service` stays untouched on port `22` as an independent break-glass fallback):
 
-1. Build pure-stdlib static binaries (`augshell/` has zero third-party Go module dependencies; requires Go `1.27.4`):
+1. Build pure-stdlib static binaries (`augshell/` has zero third-party Go module dependencies; requires Go `1.27.5`):
 
 ```bash
 (cd augshell && CGO_ENABLED=0 go build -trimpath ./cmd/augsh ./cmd/augshelld ./cmd/augsh-ops)

@@ -4,7 +4,7 @@
 ## 1. Transport & Post-Quantum Identity (`pkg/pq`)
 
 1. **Mandatory PQ TLS 1.3:** Both `augshelld` and `augsh` enforce `tls.VersionTLS13` with `CurvePreferences = [tls.X25519MLKEM768]`. Classical-only peers (`X25519`, `P-256`) are refused fail-closed during handshake.
-2. **Direct Hybrid KEM Primitive:** `pkg/pq` also provides standalone hybrid `ML-KEM-768` (NIST FIPS 203 via Go `1.27.4` `crypto/mlkem`) + `X25519` (`crypto/ecdh`) encapsulation combined through a domain-separated SHA-256 KDF bound to `(initiatorNodeID, responderNodeID, mlkemCT, x25519Pub)`.
+2. **Direct Hybrid KEM Primitive:** `pkg/pq` also provides standalone hybrid `ML-KEM-768` (NIST FIPS 203 via Go `1.27.5` `crypto/mlkem`) + `X25519` (`crypto/ecdh`) encapsulation combined through a domain-separated SHA-256 KDF bound to `(initiatorNodeID, responderNodeID, mlkemCT, x25519Pub)`.
 3. **Zero Static Keys / Zero Port 22 / Zero `known_hosts`:** Peer identity is encoded in the ephemeral X.509 certificate URI SAN `spiffe://vpqn.local/node/<node-id>` signed by the coordinator/vault CA. No TOFU `known_hosts` file is used.
 
 ## 2. Ephemeral Certificates (`pkg/cert`)

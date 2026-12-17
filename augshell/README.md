@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # AugShell (`augsh` / `augshelld`)
 
-**License:** Dual-licensed: GNU AGPL-3.0-or-later ([LICENSE](./LICENSE)) + Commercial License ([LICENSING.md](./LICENSING.md), matching [VPQN LICENSING.md](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/LICENSING.md)) | **Toolchain:** Pure Go `1.27.4+` stdlib (`0` external dependencies; tested on Go `1.27.5`) | **Version:** `0.2.0` (bundled in [VPQN `v0.2.0`](https://github.com/augmentation-ai/VPQN/releases/tag/v0.2.0), pre-external-audit)
+**License:** Dual-licensed: GNU AGPL-3.0-or-later ([LICENSE](./LICENSE)) + Commercial License ([LICENSING.md](./LICENSING.md), matching [VPQN LICENSING.md](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/LICENSING.md)) | **Toolchain:** Pure Go `1.27.5+` stdlib (`0` external dependencies; tested on Go `1.27.5`) | **Version:** `0.2.0` (bundled in [VPQN `v0.2.0`](https://github.com/augmentation-ai/VPQN/releases/tag/v0.2.0), pre-external-audit)
 
 **AugShell** is a post-quantum, ephemeral-certificate, capability-scoped remote shell, resumable content-addressed file transfer, and native Auto-ADB toolkit designed to run over [VPQN](https://github.com/augmentation-ai/VPQN) peer identities -- side-by-side with OpenSSH as an independent break-glass fallback.
 
@@ -18,7 +18,7 @@ tar -xzf "augshell-v0.2.0-${ARCH}.tar.gz"
 "./augshell-v0.2.0-${ARCH}/augsh" info
 ```
 
-Or build offline from source (requires **Go `1.27.4+`**, zero third-party modules or `go.sum`):
+Or build offline from source (requires **Go `1.27.5+`**, zero third-party modules or `go.sum`):
 
 ```bash
 go vet ./...
@@ -30,7 +30,7 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -buildid=" -o ./dist/ ./cmd/aug
 
 ## Why AugShell
 
-- **Zero static SSH keys, zero port 22, zero `known_hosts`:** Peer identity is authenticated over mandatory TLS 1.3 with hybrid post-quantum **`X25519MLKEM768`** (`crypto/tls` + `crypto/mlkem` FIPS 203 in Go `1.27.4`) bound to VPQN/AugNet node identities and short-lived **5-15 minute auto-rotating ephemeral certificates** minted via the local `augvaultd` / coordinator CA broker (`pkg/vault`).
+- **Zero static SSH keys, zero port 22, zero `known_hosts`:** Peer identity is authenticated over mandatory TLS 1.3 with hybrid post-quantum **`X25519MLKEM768`** (`crypto/tls` + `crypto/mlkem` FIPS 203 in Go `1.27.5`) bound to VPQN/AugNet node identities and short-lived **5-15 minute auto-rotating ephemeral certificates** minted via the local `augvaultd` / coordinator CA broker (`pkg/vault`).
 - **Biometric step-up bound to exact hash + 60s TTL + replay protection:** Routine read-only operations (`exec.readonly`, `fs.read`, `svc.status`, `adb.logcat`, `adb.dumpsys`) rotate silently, while privileged or mutating operations (`fs.put`, `deploy.bundle`, `adb.install`, `adb.shell`, `exec.privileged`) require an Ed25519 hardware/biometric assertion (Hardware Keystore / WebAuthn via `pkg/vault` + `pkg/biometric`) bound strictly to the exact normalized command or APK/bundle SHA-256 hash, a `<= 60s` TTL, and a single-use replay-protected nonce.
 - **OS-confined capability sandboxing + immutable SHA-256 audit receipts:** Least-privilege capability tokens enforce explicit per-operation scopes backed by `pkg/sandbox` (`os.Root` path jail refusing symlinks, hardlinks `st_nlink != 1`, FIFOs, and traversal; strict `exec.readonly` binary allowlist; scrubbed minimal environment; process-group timeout termination; bounded output), and every allow/deny decision appends to an immutable chained SHA-256 JSONL audit log (`augsh audit-verify`).
 - **Resumable chunked strict dual BLAKE3-256 + SHA-256 delta-dedupe + parallel multiplexed transfer:** Pure-stdlib BLAKE3-256 (`pkg/blake3`, verified against official BLAKE3 test vectors) + SHA-256 deterministic 64 KiB chunking with strict dual verification (`AssembleStrict` / `--require-dual-blake3`), duplicate/present chunk deduplication, parallel multiplexed PQ-mTLS chunk streams (`compress/flate`), and instant resume across Wi-Fi/5G drops (zero external dependencies).
@@ -40,7 +40,7 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -buildid=" -o ./dist/ ./cmd/aug
 
 ## Requirements & Quick Start (Offline Pure-Go Build & Test)
 
-Requires **Go `1.27.4`** (no third-party modules or `go.sum` required).
+Requires **Go `1.27.5`** (no third-party modules or `go.sum` required).
 
 ```bash
 go vet ./...
@@ -69,7 +69,7 @@ augsh adb      --addr ... --server-id ... --action logcat --listen 127.0.0.1:0
 
 ## License
 
-AugShell is dual-licensed: free software under the **GNU Affero General Public License v3.0 or later** (`AGPL-3.0-or-later`; see [LICENSE](./LICENSE)), or under an optional commercial license matching [VPQN LICENSING.md](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/LICENSING.md) (see [LICENSING.md](./LICENSING.md)). Every source file carries an `SPDX-License-Identifier: AGPL-3.0-or-later` header. Versions already released under MIT (`v0.1.0-alpha` through `v0.4.0-alpha`) stay MIT for those copies.
+AugShell is dual-licensed: free software under the **GNU Affero General Public License v3.0 or later** (`AGPL-3.0-or-later`; see [LICENSE](./LICENSE)), or under an optional commercial license matching [VPQN LICENSING.md](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/LICENSING.md) (see [LICENSING.md](./LICENSING.md)). Every source file carries an `SPDX-License-Identifier: AGPL-3.0-or-later` header.
 
 ## Documentation
 

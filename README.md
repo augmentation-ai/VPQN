@@ -1,5 +1,6 @@
 # VPQN: Virtual Post-Quantum Network
 
+[![GitHub stars](https://img.shields.io/github/stars/augmentation-ai/VPQN?style=social)](https://github.com/augmentation-ai/VPQN/stargazers)
 [![CI](https://github.com/augmentation-ai/VPQN/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/augmentation-ai/VPQN/actions/workflows/ci.yml)
 [![Release: v0.2.0](https://img.shields.io/badge/release-v0.2.0-2ea043.svg)](https://github.com/augmentation-ai/VPQN/releases/tag/v0.2.0)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
@@ -11,6 +12,8 @@
 VPQN adds hybrid post-quantum TLS between VPQN peers (`X25519MLKEM768`) plus standalone **AugShell** (`augsh` / `augshelld`) for passwordless ephemeral-cert remote execution & chunked resumable transfers. Stock Tailscale clients can join the same network over WireGuard. See [protocol details](DESIGN.md), [AugShell deployment](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/docs/AUGSHELL.md), and [lab results](BUILD-LOG.md).
 
 **v0.2.0 is pre-audit open-source release candidate software.** See [SECURITY.md](SECURITY.md) before production deployment.
+
+> ⭐ **Building a self-hosted post-quantum mesh?** Please [**drop us a star on GitHub**](https://github.com/augmentation-ai/VPQN) — it helps other builders discover VPQN and AugShell.
 
 ## 30-Second Quickstart (VPQN + AugShell)
 
@@ -183,3 +186,7 @@ as well. See `LICENSING.md`.
 Third-party code retains its own licenses (`THIRD_PARTY_NOTICES.md`). `headscale` and the Tailscale clients are
 BSD-3-Clause and are installed separately. Contributions are welcome under the Contributor License Agreement
 (`CONTRIBUTING.md`, `CLA.md`) and the code of conduct (`CODE_OF_CONDUCT.md`). Security issues: `SECURITY.md`.
+
+## Support the project
+
+If VPQN or AugShell is useful in your stack, please [**drop us a star on GitHub**](https://github.com/augmentation-ai/VPQN).

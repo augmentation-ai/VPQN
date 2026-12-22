@@ -44,14 +44,24 @@ func Doctor(in DoctorInput) []Finding {
 	for _, h := range st.Health {
 		add("warn", "health", "", h, "")
 	}
+	now := in.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
 	relayOnly := 0
+	peerCount := 0
 	for _, d := range in.Devices {
 		if d.Kind == "self" {
 			continue
 		}
+		peerCount++
 		switch {
-		case !d.Online && d.LastSeen != nil:
-			add("info", "offline", d.Name, fmt.Sprintf("%s is offline, last seen %s ago.", d.Name, in.Now.Sub(*d.LastSeen).Round(time.Minute)),
+		case !d.Online && d.LastSeen != nil && !d.LastSeen.IsZero():
+			ago := now.Sub(*d.LastSeen).Round(time.Minute)
+			if ago < 0 {
+				ago = 0
+			}
+			add("info", "offline", d.Name, fmt.Sprintf("%s is offline, last seen %s ago.", d.Name, ago),
 				fmt.Sprintf("Turn %s on and make sure VPQN or Tailscale is running on it.", d.Name))
 		case d.Online && d.ProbeError != "":
 			add("warn", "unreachable", d.Name, fmt.Sprintf("%s is online but did not answer: %s.", d.Name, d.ProbeError),
@@ -61,8 +71,8 @@ func Doctor(in DoctorInput) []Finding {
 			add("info", "relayed", d.Name, fmt.Sprintf("%s is reached through your relay %s, not directly. It works, but it is slower.", d.Name, d.Relay),
 				"Allow outgoing UDP on this network (most home routers do); on strict networks this is expected.")
 		}
-		if d.KeyExpiry != nil {
-			left := d.KeyExpiry.Sub(in.Now)
+		if d.KeyExpiry != nil && !d.KeyExpiry.IsZero() {
+			left := d.KeyExpiry.Sub(now)
 			if left < 0 {
 				add("risk", "key-expired", d.Name, d.Name+"'s sign-in has expired; it can no longer connect.", "Sign in again on "+d.Name+".")
 			} else if left < 72*time.Hour {
@@ -85,7 +95,7 @@ func Doctor(in DoctorInput) []Finding {
 			add("warn", "new-device", d.Name, d.Name+" joined your network since the last check.", "If you do not recognise it, remove it from your coordinator.")
 		}
 	}
-	if n := len(in.Devices) - 1; n > 0 && relayOnly == n {
+	if peerCount > 0 && relayOnly == peerCount {
 		add("warn", "all-relayed", "", "Every device is reached through the relay: this network probably blocks UDP.",
 			"Nothing to do for it to work. For speed, use another network or allow outgoing UDP.")
 	}

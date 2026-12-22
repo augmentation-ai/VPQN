@@ -76,11 +76,11 @@ func main() {
 		}
 		var key string
 		if *keyFile != "" {
-			b, err := os.ReadFile(*keyFile)
+			var err error
+			key, err = readAuthKeyFile(*keyFile)
 			if err != nil {
 				log.Fatal(err)
 			}
-			key = strings.TrimSpace(string(b))
 		}
 		c := vpqn.Config{Dir: *dir, ControlURL: *control, AuthKey: key, Hostname: *host, PQMode: mode, APIAddr: *api}
 		if l, err := readLink(*dir); err == nil && key == "" {
@@ -98,7 +98,10 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		os.WriteFile(filepath.Join(*dir, "api.addr"), []byte(n.APIAddr()+"\n"), 0o600)
+		if err := writeAPIAddrAtomic(*dir, n.APIAddr()); err != nil {
+			n.Close()
+			log.Fatal("write api.addr: ", err)
+		}
 		log.Printf("vpqn: %s is on the network; local API %s; PQ pin %s", *host, n.APIAddr(), n.CertFingerprint())
 		select {
 		case <-ctx.Done():
@@ -157,9 +160,85 @@ func main() {
 // forgetState is vpqn.ForgetState; tests replace it to simulate a failed wipe.
 var forgetState = vpqn.ForgetState
 
+func writeAPIAddrAtomic(dir, addr string) error {
+	if strings.TrimSpace(dir) == "" {
+		return errors.New("api.addr: dir is empty")
+	}
+	for i := 0; i < len(dir); i++ {
+		if dir[i] < 0x20 || dir[i] == 0x7f {
+			return errors.New("api.addr: dir contains control character")
+		}
+	}
+	if addr == "" || strings.TrimSpace(addr) != addr {
+		return errors.New("api.addr: address is empty or has outer whitespace")
+	}
+	for i := 0; i < len(addr); i++ {
+		if addr[i] < 0x20 || addr[i] == 0x7f {
+			return errors.New("api.addr: address contains control character")
+		}
+	}
+	dfi, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if dfi.Mode()&os.ModeSymlink != 0 || !dfi.IsDir() {
+		return errors.New("api.addr: dir must be a real directory")
+	}
+	target := filepath.Join(dir, "api.addr")
+	if fi, err := os.Lstat(target); err == nil {
+		if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
+			return errors.New("api.addr: existing target must be a regular file")
+		}
+		if nlink, ok := fileNlink(fi); ok && nlink != 1 {
+			return errors.New("api.addr: hardlinked target refused")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".api.addr-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.WriteString(addr + "\n"); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, target); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
 func runUnlink(dir string, out io.Writer) error {
-	if dir == "" || !filepath.IsAbs(dir) {
+	if out == nil {
+		return errors.New("unlink: nil output writer")
+	}
+	if dir == "" || strings.TrimSpace(dir) != dir || len(dir) > 4096 || !filepath.IsAbs(dir) {
 		return fmt.Errorf("unlink: dir must be an absolute path")
+	}
+	for i := 0; i < len(dir); i++ {
+		if dir[i] < 0x20 || dir[i] == 0x7f {
+			return fmt.Errorf("unlink: dir must not contain control characters")
+		}
 	}
 	lp := filepath.Join(dir, "link.json")
 	l, err := readLink(dir)
@@ -257,8 +336,34 @@ func wipeLocal(dir string, out io.Writer) error {
 // address is readable and a connection to it is actively refused. A live
 // listener, a timeout or any other error is not proof, so the normal leave
 // call (and its error) stands.
+func readLocalFileStrict(path string, maxBytes int64) ([]byte, error) {
+	f, err := openFileNoFollow(path, os.O_RDONLY, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, errors.New("file must be a regular file")
+	}
+	if nlink, ok := fileNlink(fi); ok && nlink != 1 {
+		return nil, errors.New("hardlinked file refused")
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > maxBytes {
+		return nil, errors.New("file exceeds size limit")
+	}
+	return b, nil
+}
+
 func apiAddrStale(dir string) bool {
-	b, err := os.ReadFile(filepath.Join(dir, "api.addr"))
+	b, err := readLocalFileStrict(filepath.Join(dir, "api.addr"), 256)
 	if err != nil {
 		return false
 	}
@@ -276,28 +381,199 @@ func call(dir, method, path, body string) {
 	}
 }
 
-func doCall(dir, method, path, body string, out io.Writer) error {
-	addr, err := os.ReadFile(filepath.Join(dir, "api.addr"))
-	if err != nil {
-		return fmt.Errorf("no running node in %s: %w", dir, err)
-	}
-	tok, err := os.ReadFile(filepath.Join(dir, "api.token"))
+const maxAPICallResponseBytes = 4 << 20
+
+func unmarshalStrictJSON(raw []byte, dst any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequest(method, "http://"+strings.TrimSpace(string(addr))+path, strings.NewReader(body))
+	if err := scanNoDupKeysDepth(dec, tok, 0); err != nil {
+		return err
+	}
+	if extra, err := dec.Token(); err != io.EOF {
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("unexpected trailing JSON token %v", extra)
+	}
+	return json.Unmarshal(raw, dst)
+}
+
+const maxJSONDepth = 64
+
+func scanNoDupKeys(dec *json.Decoder, tok json.Token) error {
+	return scanNoDupKeysDepth(dec, tok, 0)
+}
+
+func scanNoDupKeysDepth(dec *json.Decoder, tok json.Token, depth int) error {
+	if depth > maxJSONDepth {
+		return fmt.Errorf("JSON nesting depth exceeds maximum %d", maxJSONDepth)
+	}
+	d, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch d {
+	case '{':
+		seen := make(map[string]struct{})
+		seenFold := make(map[string]struct{})
+		for dec.More() {
+			kt, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			k, ok := kt.(string)
+			if !ok {
+				return errors.New("expected string JSON key")
+			}
+			if _, dup := seen[k]; dup {
+				return fmt.Errorf("duplicate JSON key %q", k)
+			}
+			lk := strings.ToLower(k)
+			if _, dup := seenFold[lk]; dup {
+				return fmt.Errorf("duplicate JSON key (case-folded) %q", k)
+			}
+			seen[k] = struct{}{}
+			seenFold[lk] = struct{}{}
+			vt, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			if err := scanNoDupKeysDepth(dec, vt, depth+1); err != nil {
+				return err
+			}
+		}
+		if _, err := dec.Token(); err != nil {
+			return err
+		}
+	case '[':
+		for dec.More() {
+			vt, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			if err := scanNoDupKeysDepth(dec, vt, depth+1); err != nil {
+				return err
+			}
+		}
+		if _, err := dec.Token(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func readAuthKeyFile(path string) (string, error) {
+	if strings.TrimSpace(path) == "" {
+		return "", errors.New("authkey file path is empty")
+	}
+	for i := 0; i < len(path); i++ {
+		if path[i] < 0x20 || path[i] == 0x7f {
+			return "", errors.New("authkey file path contains control character")
+		}
+	}
+	f, err := openFileNoFollow(path, os.O_RDONLY, 0)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !fi.Mode().IsRegular() {
+		return "", errors.New("authkey file must be a regular file")
+	}
+	if p := fi.Mode().Perm(); p != 0o600 && p != 0o400 {
+		return "", errors.New("authkey file must have mode 0600 or 0400")
+	}
+	if nlink, ok := fileNlink(fi); ok && nlink > 1 {
+		return "", errors.New("authkey file must not be hardlinked")
+	}
+	const maxKeyBytes = 16 << 10
+	b, err := io.ReadAll(io.LimitReader(f, maxKeyBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if len(b) > maxKeyBytes {
+		return "", fmt.Errorf("authkey file exceeds %d bytes", maxKeyBytes)
+	}
+	val := strings.TrimSpace(string(b))
+	if val == "" || strings.ContainsAny(val, "\r\n\x00") {
+		return "", errors.New("authkey file must be a single non-empty line without NUL")
+	}
+	return val, nil
+}
+
+func doCall(dir, method, path, body string, out io.Writer) error {
+	if out == nil {
+		return errors.New("call: nil output writer")
+	}
+	if strings.TrimSpace(dir) == "" {
+		return errors.New("call: dir is empty")
+	}
+	for i := 0; i < len(dir); i++ {
+		if dir[i] < 0x20 || dir[i] == 0x7f {
+			return errors.New("call: dir contains control character")
+		}
+	}
+	if strings.TrimSpace(method) == "" {
+		return errors.New("call: method is empty")
+	}
+	for i := 0; i < len(method); i++ {
+		if method[i] < 0x20 || method[i] == 0x7f {
+			return errors.New("call: method contains control character")
+		}
+	}
+	for i := 0; i < len(path); i++ {
+		if path[i] < 0x20 || path[i] == 0x7f {
+			return errors.New("call: path contains control character")
+		}
+	}
+	addrBytes, err := readLocalFileStrict(filepath.Join(dir, "api.addr"), 256)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("no running node in %s: %w", dir, err)
+		}
+		return fmt.Errorf("api.addr: %w", err)
+	}
+	addrStr := strings.TrimSpace(string(addrBytes))
+	host, _, herr := net.SplitHostPort(addrStr)
+	if herr != nil {
+		return fmt.Errorf("call: invalid api.addr %q: %w", addrStr, herr)
+	}
+	ip, ierr := netip.ParseAddr(host)
+	if ierr != nil || !ip.Unmap().IsLoopback() {
+		return fmt.Errorf("call: api.addr must be loopback, got %q", host)
+	}
+	tok, err := readLocalFileStrict(filepath.Join(dir, "api.token"), 4096)
+	if err != nil {
+		return fmt.Errorf("api.token: %w", err)
+	}
+	req, err := http.NewRequest(method, "http://"+addrStr+path, strings.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(tok)))
-	resp, err := (&http.Client{Timeout: 60 * time.Second}).Do(req)
+	hc := &http.Client{
+		Timeout: 60 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := hc.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAPICallResponseBytes+1))
 	if err != nil {
 		return fmt.Errorf("read response: %w", err)
+	}
+	if len(data) > maxAPICallResponseBytes {
+		return fmt.Errorf("response exceeds %d byte limit", maxAPICallResponseBytes)
 	}
 	if _, err := out.Write(data); err != nil {
 		return err
@@ -316,13 +592,43 @@ type link struct {
 }
 
 func writeLink(dir string, l link) error {
+	if strings.TrimSpace(dir) == "" {
+		return errors.New("link: dir is empty")
+	}
+	for i := 0; i < len(dir); i++ {
+		if dir[i] < 0x20 || dir[i] == 0x7f {
+			return errors.New("link: dir contains control character")
+		}
+	}
 	b, err := json.Marshal(l)
 	if err != nil {
 		return err
 	}
 	p := filepath.Join(dir, "link.json")
-	f, err := os.OpenFile(p+".tmp", os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	tmp := p + ".tmp"
+	f, err := openFileNoFollow(tmp, os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
+		return err
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		_ = f.Close()
+		return errors.New("link.json.tmp must be a regular file")
+	}
+	if nlink, ok := fileNlink(fi); ok && nlink != 1 {
+		_ = f.Close()
+		return errors.New("link.json.tmp must not be hardlinked")
+	}
+	if err := f.Truncate(0); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
 		return err
 	}
 	_, werr := f.Write(b)
@@ -330,33 +636,97 @@ func writeLink(dir string, l link) error {
 	if err := errors.Join(werr, serr, f.Close()); err != nil {
 		return err
 	}
-	return os.Rename(p+".tmp", p)
+	return os.Rename(tmp, p)
 }
 
 func readLink(dir string) (link, error) {
 	var l link
-	b, err := os.ReadFile(filepath.Join(dir, "link.json"))
-	if err == nil {
-		err = json.Unmarshal(b, &l)
+	if strings.TrimSpace(dir) == "" {
+		return l, errors.New("link: dir is empty")
 	}
+	for i := 0; i < len(dir); i++ {
+		if dir[i] < 0x20 || dir[i] == 0x7f {
+			return l, errors.New("link: dir contains control character")
+		}
+	}
+	p := filepath.Join(dir, "link.json")
+	f, err := openFileNoFollow(p, os.O_RDONLY, 0)
+	if err != nil {
+		return l, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return l, err
+	}
+	if !fi.Mode().IsRegular() {
+		return l, errors.New("link.json must be a regular file")
+	}
+	if nlink, ok := fileNlink(fi); ok && nlink != 1 {
+		return l, errors.New("link.json must not be hardlinked")
+	}
+	const maxLinkBytes = 64 << 10
+	if fi.Size() > maxLinkBytes {
+		return l, errors.New("link.json exceeds 64 KiB limit")
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxLinkBytes+1))
+	if err != nil {
+		return l, err
+	}
+	if len(b) > maxLinkBytes {
+		return l, errors.New("link.json exceeds 64 KiB limit")
+	}
+	err = unmarshalStrictJSON(b, &l)
 	return l, err
 }
 
-func post(ctx context.Context, url, token string, body any) ([]byte, error) {
-	b, _ := json.Marshal(body)
-	req, _ := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(b))
+func post(ctx context.Context, targetURL, token string, body any) ([]byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if strings.TrimSpace(targetURL) == "" {
+		return nil, errors.New("post: URL is empty")
+	}
+	for i := 0; i < len(targetURL); i++ {
+		if targetURL[i] < 0x20 || targetURL[i] == 0x7f {
+			return nil, errors.New("post: URL contains control character")
+		}
+	}
+	for i := 0; i < len(token); i++ {
+		if token[i] < 0x20 || token[i] == 0x7f {
+			return nil, errors.New("post: token contains control character")
+		}
+	}
+	b, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("marshal request: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", targetURL, bytes.NewReader(b))
+	if err != nil {
+		return nil, fmt.Errorf("build request: %w", err)
+	}
 	req.Header.Set("Content-Type", "application/json")
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	resp, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
+	hc := &http.Client{
+		Timeout: 20 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	out, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	const maxPostRespBytes = 64 << 10
+	out, err := io.ReadAll(io.LimitReader(resp.Body, maxPostRespBytes+1))
 	if err != nil {
 		return out, fmt.Errorf("read response: %w", err)
+	}
+	if len(out) > maxPostRespBytes {
+		return out, errors.New("response exceeds 64 KiB limit")
 	}
 	if resp.StatusCode != 200 {
 		return out, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(out)))
@@ -368,9 +738,17 @@ func post(ctx context.Context, url, token string, body any) ([]byte, error) {
 // codes, device tokens, and join keys never travel in cleartext. Plain http://
 // is accepted only when allowInsecureLoopback is true AND the host is loopback.
 func validateLinkBase(raw string, allowInsecureLoopback bool) (string, error) {
+	for i := 0; i < len(raw); i++ {
+		if raw[i] < 0x20 || raw[i] == 0x7f {
+			return "", fmt.Errorf("--link-base contains control character")
+		}
+	}
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return "", fmt.Errorf("invalid --link-base URL %q", raw)
+	}
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", fmt.Errorf("--link-base %q must not contain userinfo, query, or fragment", raw)
 	}
 	switch strings.ToLower(u.Scheme) {
 	case "https":
@@ -397,6 +775,22 @@ func validateLinkBase(raw string, allowInsecureLoopback bool) (string, error) {
 
 // pair runs the link step (a one-time code from the link server) and saves the device token.
 func pair(dir, base, code, name string, allowInsecureLoopback bool) error {
+	if dir == "" || strings.TrimSpace(dir) != dir || len(dir) > 4096 {
+		return errors.New("link: invalid dir")
+	}
+	if len(name) > 128 {
+		return errors.New("link: device name exceeds 128 byte limit")
+	}
+	for i := 0; i < len(dir); i++ {
+		if dir[i] < 0x20 || dir[i] == 0x7f {
+			return errors.New("link: dir contains control character")
+		}
+	}
+	for i := 0; i < len(name); i++ {
+		if name[i] < 0x20 || name[i] == 0x7f {
+			return errors.New("link: device name contains control character")
+		}
+	}
 	if base == "" || code == "" {
 		return fmt.Errorf("--link-base and --code are required")
 	}
@@ -416,8 +810,18 @@ func pair(dir, base, code, name string, allowInsecureLoopback bool) error {
 		DeviceID string `json:"device_id"`
 		Token    string `json:"token"`
 	}
-	if err := json.Unmarshal(out, &r); err != nil || r.Token == "" {
+	if err := unmarshalStrictJSON(out, &r); err != nil || strings.TrimSpace(r.Token) == "" {
 		return fmt.Errorf("bad pair response")
+	}
+	for i := 0; i < len(r.Token); i++ {
+		if r.Token[i] <= 0x20 || r.Token[i] >= 0x7f {
+			return fmt.Errorf("bad pair response: invalid token")
+		}
+	}
+	for i := 0; i < len(r.DeviceID); i++ {
+		if r.DeviceID[i] < 0x20 || r.DeviceID[i] == 0x7f {
+			return fmt.Errorf("bad pair response: invalid device_id")
+		}
 	}
 	return writeLink(dir, link{Base: cleanBase, DeviceID: r.DeviceID, Token: r.Token})
 }
@@ -436,13 +840,26 @@ func enrollFromLink(ctx context.Context, l link) (string, string, error) {
 		ControlURL string `json:"control_url"`
 		Key        string `json:"key"`
 	}
-	if err := json.Unmarshal(out, &r); err != nil || r.Key == "" {
+	if err := unmarshalStrictJSON(out, &r); err != nil || strings.TrimSpace(r.Key) == "" {
 		return "", "", fmt.Errorf("bad enroll response")
+	}
+	for i := 0; i < len(r.Key); i++ {
+		if r.Key[i] <= 0x20 || r.Key[i] >= 0x7f {
+			return "", "", fmt.Errorf("bad enroll response: invalid key")
+		}
+	}
+	for i := 0; i < len(r.ControlURL); i++ {
+		if r.ControlURL[i] < 0x20 || r.ControlURL[i] == 0x7f {
+			return "", "", fmt.Errorf("bad enroll response: invalid control_url")
+		}
 	}
 	return r.ControlURL, r.Key, nil
 }
 
 func runStatus(dir string, out io.Writer) error {
+	if out == nil {
+		return errors.New("status: nil output writer")
+	}
 	var buf bytes.Buffer
 	if err := doCall(dir, "GET", "/v1/health", "", &buf); err != nil {
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {

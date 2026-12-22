@@ -9,6 +9,7 @@ package blake3
 import (
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"hash"
 	"math/bits"
 )
@@ -225,8 +226,27 @@ func New() *Hasher {
 	return h
 }
 
+func (h *Hasher) ensureInit() {
+	if h == nil {
+		return
+	}
+	var zeroKey [8]uint32
+	if h.key == zeroKey {
+		h.key = iv
+		h.chunk = newChunkState(h.key, 0, h.flags)
+		h.cvStackLen = 0
+	}
+}
+
 // Reset restores h to its initial empty state.
 func (h *Hasher) Reset() {
+	if h == nil {
+		return
+	}
+	var zeroKey [8]uint32
+	if h.key == zeroKey {
+		h.key = iv
+	}
 	h.chunk = newChunkState(h.key, 0, h.flags)
 	h.cvStackLen = 0
 }
@@ -238,17 +258,26 @@ func (h *Hasher) Size() int { return Size }
 func (h *Hasher) BlockSize() int { return BlockSize }
 
 func (h *Hasher) pushStack(cv [8]uint32) {
+	if h == nil || int(h.cvStackLen) >= len(h.cvStack) {
+		return
+	}
 	h.cvStack[h.cvStackLen] = cv
 	h.cvStackLen++
 }
 
 func (h *Hasher) popStack() [8]uint32 {
+	if h == nil || h.cvStackLen == 0 {
+		return [8]uint32{}
+	}
 	h.cvStackLen--
 	return h.cvStack[h.cvStackLen]
 }
 
 func (h *Hasher) addChunkChainingValue(newCV [8]uint32, totalChunks uint64) {
-	for totalChunks&1 == 0 {
+	if h == nil {
+		return
+	}
+	for totalChunks&1 == 0 && h.cvStackLen > 0 {
 		newCV = parentCV(h.popStack(), newCV, h.key, h.flags)
 		totalChunks >>= 1
 	}
@@ -257,6 +286,10 @@ func (h *Hasher) addChunkChainingValue(newCV [8]uint32, totalChunks uint64) {
 
 // Write absorbs p into the running BLAKE3-256 hash.
 func (h *Hasher) Write(p []byte) (int, error) {
+	if h == nil {
+		return 0, errors.New("blake3: nil hasher")
+	}
+	h.ensureInit()
 	origLen := len(p)
 	for len(p) > 0 {
 		if h.chunk.len() == ChunkSize {
@@ -277,6 +310,10 @@ func (h *Hasher) Write(p []byte) (int, error) {
 
 // Sum appends the current 32-byte BLAKE3-256 digest to b without mutating h.
 func (h *Hasher) Sum(b []byte) []byte {
+	if h == nil {
+		return b
+	}
+	h.ensureInit()
 	out := h.chunk.output()
 	parentNodesRemaining := int(h.cvStackLen)
 	for parentNodesRemaining > 0 {

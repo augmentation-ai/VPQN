@@ -8,6 +8,7 @@
 package proto
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -19,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/netip"
 	"os"
@@ -105,11 +107,34 @@ func FormatCurveID(id tls.CurveID) string {
 	}
 }
 
+func isDigitsOnly(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // ValidateListenAddr enforces AugShell's zero-port-22 and zero-port-5555 invariants.
 func ValidateListenAddr(addr string) error {
+	if strings.TrimSpace(addr) != addr || addr == "" {
+		return fmt.Errorf("proto: invalid listen address %q", addr)
+	}
+	for i := 0; i < len(addr); i++ {
+		if addr[i] < 0x20 || addr[i] == 0x7f {
+			return fmt.Errorf("proto: control character in listen address %q", addr)
+		}
+	}
 	_, portStr, err := net.SplitHostPort(addr)
 	if err != nil {
 		return fmt.Errorf("proto: invalid listen address %q: %w", addr, err)
+	}
+	if !isDigitsOnly(portStr) {
+		return fmt.Errorf("proto: invalid listen port %q", portStr)
 	}
 	port, err := strconv.Atoi(portStr)
 	if err != nil || port < 0 || port > 65535 {
@@ -160,6 +185,9 @@ type Response struct {
 }
 
 func writeFrame(w io.Writer, v any) error {
+	if w == nil {
+		return errors.New("proto: nil writer")
+	}
 	raw, err := json.Marshal(v)
 	if err != nil {
 		return err
@@ -181,6 +209,12 @@ func readFrame(r io.Reader, v any) error {
 }
 
 func readFrameDeadline(r io.Reader, v any, timeout time.Duration) error {
+	if r == nil {
+		return errors.New("proto: nil reader")
+	}
+	if v == nil {
+		return errors.New("proto: nil destination")
+	}
 	if timeout <= 0 {
 		timeout = DefaultFrameReadTimeout
 	}
@@ -199,12 +233,104 @@ func readFrameDeadline(r io.Reader, v any, timeout time.Duration) error {
 	if _, err := io.ReadFull(r, buf); err != nil {
 		return err
 	}
-	return json.Unmarshal(buf, v)
+	if err := rejectDuplicateJSONKeys(buf); err != nil {
+		return err
+	}
+	dec := json.NewDecoder(bytes.NewReader(buf))
+	dec.DisallowUnknownFields()
+	return dec.Decode(v)
+}
+
+func rejectDuplicateJSONKeys(raw []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if err := scanJSONValueNoDupKeysDepth(dec, tok, 0); err != nil {
+		return err
+	}
+	if extra, err := dec.Token(); err != io.EOF {
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("unexpected trailing JSON token %v", extra)
+	}
+	return nil
+}
+
+const maxJSONDepth = 64
+
+func scanJSONValueNoDupKeys(dec *json.Decoder, tok json.Token) error {
+	return scanJSONValueNoDupKeysDepth(dec, tok, 0)
+}
+
+func scanJSONValueNoDupKeysDepth(dec *json.Decoder, tok json.Token, depth int) error {
+	if depth > maxJSONDepth {
+		return fmt.Errorf("JSON nesting depth exceeds maximum %d", maxJSONDepth)
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch delim {
+	case '{':
+		seen := make(map[string]struct{})
+		seenFold := make(map[string]struct{})
+		for dec.More() {
+			kt, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			key, ok := kt.(string)
+			if !ok {
+				return errors.New("expected string JSON object key")
+			}
+			if _, dup := seen[key]; dup {
+				return fmt.Errorf("duplicate JSON key %q", key)
+			}
+			lk := strings.ToLower(key)
+			if _, dup := seenFold[lk]; dup {
+				return fmt.Errorf("duplicate JSON key (case-folded) %q", key)
+			}
+			seen[key] = struct{}{}
+			seenFold[lk] = struct{}{}
+			vt, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			if err := scanJSONValueNoDupKeysDepth(dec, vt, depth+1); err != nil {
+				return err
+			}
+		}
+		if _, err := dec.Token(); err != nil {
+			return err
+		}
+	case '[':
+		for dec.More() {
+			vt, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			if err := scanJSONValueNoDupKeysDepth(dec, vt, depth+1); err != nil {
+				return err
+			}
+		}
+		if _, err := dec.Token(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func cleanSafeDest(root, rel string) (string, error) {
-	if root == "" || rel == "" {
+	if root == "" || strings.TrimSpace(root) != root || len(root) > 4096 || rel == "" {
 		return "", ErrUnsafeDestPath
+	}
+	for i := 0; i < len(root); i++ {
+		if root[i] < 0x20 || root[i] == 0x7f {
+			return "", ErrUnsafeDestPath
+		}
 	}
 	cleaned, err := transfer.ValidateRelativeDestPath(rel)
 	if err != nil {
@@ -306,6 +432,7 @@ type transferSession struct {
 	receivedChunks map[string]bool
 	authorized     bool
 	bioNonce       string
+	bioKeyID       string
 	bioExpiresAt   int64
 	createdAt      time.Time
 	expiresAt      time.Time
@@ -326,56 +453,56 @@ type Server struct {
 }
 
 func (s *Server) maxConns() int {
-	if s.cfg.MaxConns > 0 {
+	if s != nil && s.cfg.MaxConns > 0 {
 		return s.cfg.MaxConns
 	}
 	return DefaultMaxConns
 }
 
 func (s *Server) handshakeTimeout() time.Duration {
-	if s.cfg.HandshakeTimeout > 0 {
+	if s != nil && s.cfg.HandshakeTimeout > 0 {
 		return s.cfg.HandshakeTimeout
 	}
 	return DefaultHandshakeTimeout
 }
 
 func (s *Server) frameReadTimeout() time.Duration {
-	if s.cfg.FrameReadTimeout > 0 {
+	if s != nil && s.cfg.FrameReadTimeout > 0 {
 		return s.cfg.FrameReadTimeout
 	}
 	return DefaultFrameReadTimeout
 }
 
 func (s *Server) maxTransferBytes() int64 {
-	if s.cfg.MaxTransferBytes > 0 {
+	if s != nil && s.cfg.MaxTransferBytes > 0 {
 		return s.cfg.MaxTransferBytes
 	}
 	return DefaultMaxTransferBytes
 }
 
 func (s *Server) maxTransferSessions() int {
-	if s.cfg.MaxTransferSessions > 0 {
+	if s != nil && s.cfg.MaxTransferSessions > 0 {
 		return s.cfg.MaxTransferSessions
 	}
 	return DefaultMaxTransferSessions
 }
 
 func (s *Server) maxSessionsPerToken() int {
-	if s.cfg.MaxSessionsPerToken > 0 {
+	if s != nil && s.cfg.MaxSessionsPerToken > 0 {
 		return s.cfg.MaxSessionsPerToken
 	}
 	return DefaultMaxSessionsPerToken
 }
 
 func (s *Server) maxPreAuthPerIP() int {
-	if s.cfg.MaxPreAuthPerIP > 0 {
+	if s != nil && s.cfg.MaxPreAuthPerIP > 0 {
 		return s.cfg.MaxPreAuthPerIP
 	}
 	return DefaultMaxPreAuthPerIP
 }
 
 func (s *Server) frameWriteTimeout() time.Duration {
-	if s.cfg.FrameWriteTimeout > 0 {
+	if s != nil && s.cfg.FrameWriteTimeout > 0 {
 		return s.cfg.FrameWriteTimeout
 	}
 	return DefaultFrameWriteTimeout
@@ -384,6 +511,9 @@ func (s *Server) frameWriteTimeout() time.Duration {
 // peerIPKey is the per-source key of the pre-auth cap: the remote IP without port or zone, IPv4-mapped IPv6
 // folded to IPv4. An address that cannot be parsed keys on its full text, so it still counts against one bucket.
 func peerIPKey(c net.Conn) string {
+	if c == nil {
+		return ""
+	}
 	ra := c.RemoteAddr()
 	if ra == nil {
 		return ""
@@ -399,8 +529,14 @@ func peerIPKey(c net.Conn) string {
 }
 
 func (s *Server) acquirePreAuth(key string) bool {
+	if s == nil {
+		return false
+	}
 	s.preMu.Lock()
 	defer s.preMu.Unlock()
+	if s.preAuth == nil {
+		s.preAuth = make(map[string]int)
+	}
 	if s.preAuth[key] >= s.maxPreAuthPerIP() {
 		return false
 	}
@@ -409,8 +545,14 @@ func (s *Server) acquirePreAuth(key string) bool {
 }
 
 func (s *Server) releasePreAuth(key string) {
+	if s == nil {
+		return
+	}
 	s.preMu.Lock()
 	defer s.preMu.Unlock()
+	if s.preAuth == nil {
+		return
+	}
 	if s.preAuth[key] <= 1 {
 		delete(s.preAuth, key)
 		return
@@ -419,7 +561,7 @@ func (s *Server) releasePreAuth(key string) {
 }
 
 func (s *Server) transferSessionTTL() time.Duration {
-	if s.cfg.TransferSessionTTL > 0 {
+	if s != nil && s.cfg.TransferSessionTTL > 0 {
 		return s.cfg.TransferSessionTTL
 	}
 	return DefaultTransferSessionTTL
@@ -464,13 +606,28 @@ func StartServer(listenAddr string, cfg ServerConfig) (*Server, error) {
 
 // Addr returns the bound listen address.
 func (s *Server) Addr() string {
-	return s.ln.Addr().String()
+	if s == nil || s.ln == nil {
+		return ""
+	}
+	addr := s.ln.Addr()
+	if addr == nil {
+		return ""
+	}
+	return addr.String()
 }
 
 // Close stops accepting new connections and waits for active handlers to finish.
 func (s *Server) Close() error {
-	s.cancel()
-	err := s.ln.Close()
+	if s == nil {
+		return nil
+	}
+	if s.cancel != nil {
+		s.cancel()
+	}
+	var err error
+	if s.ln != nil {
+		err = s.ln.Close()
+	}
 	s.wg.Wait()
 	s.sessMu.Lock()
 	clear(s.sessions)
@@ -482,7 +639,13 @@ func (s *Server) Close() error {
 }
 
 func (s *Server) reapSessionsLoop() {
+	if s == nil {
+		return
+	}
 	defer s.wg.Done()
+	if s.ctx == nil {
+		return
+	}
 	interval := s.transferSessionTTL() / 2
 	if interval < 25*time.Millisecond {
 		interval = 25 * time.Millisecond
@@ -497,15 +660,25 @@ func (s *Server) reapSessionsLoop() {
 		case <-s.ctx.Done():
 			return
 		case <-t.C:
-			s.pruneExpiredSessions(s.cfg.NowFn())
+			s.pruneExpiredSessions(s.now())
 		}
 	}
 }
 
+func (s *Server) now() time.Time {
+	if s == nil || s.cfg.NowFn == nil {
+		return time.Now().UTC()
+	}
+	return s.cfg.NowFn()
+}
+
 func (s *Server) pruneExpiredSessions(now time.Time) {
+	if s == nil {
+		return
+	}
 	s.sessMu.Lock()
 	for k, existing := range s.sessions {
-		if now.After(existing.expiresAt) {
+		if existing == nil || now.After(existing.expiresAt) {
 			delete(s.sessions, k)
 		}
 	}
@@ -538,7 +711,9 @@ func (s *Server) acceptLoop() {
 			var once sync.Once
 			releasePre := func() { once.Do(func() { s.releasePreAuth(key) }) }
 			defer func() {
-				releasePre()
+				if releasePre != nil {
+		releasePre()
+	}
 				<-s.connSem
 				s.wg.Done()
 			}()
@@ -548,7 +723,7 @@ func (s *Server) acceptLoop() {
 }
 
 func (s *Server) appendAudit(caller, principal, scope, action, targetSHA, bioID, decision, reason string) (uint64, string) {
-	if s.cfg.Audit == nil {
+	if s == nil || s.cfg.Audit == nil {
 		return 0, ""
 	}
 	e, err := s.cfg.Audit.Append(audit.Entry{
@@ -569,6 +744,9 @@ func (s *Server) appendAudit(caller, principal, scope, action, targetSHA, bioID,
 }
 
 func (s *Server) checkFleetPolicy(caller, scope string) error {
+	if s == nil {
+		return errors.New("proto: server is nil")
+	}
 	if s.cfg.FleetPolicy == nil {
 		return nil
 	}
@@ -576,6 +754,9 @@ func (s *Server) checkFleetPolicy(caller, scope string) error {
 }
 
 func (s *Server) authorize(caller string, req Request, allowedScopes []string, action, targetSHA string) (uint64, string, error) {
+	if s == nil {
+		return 0, "", errors.New("proto: server is nil")
+	}
 	allowed := false
 	for _, sc := range allowedScopes {
 		if req.Scope == sc {
@@ -595,7 +776,7 @@ func (s *Server) authorize(caller string, req Request, allowedScopes []string, a
 		seq, h := s.appendAudit(caller, req.Token.Principal, req.Scope, action, targetSHA, bioID, "DENY", err.Error())
 		return seq, h, err
 	}
-	if err := req.Token.Verify(s.cfg.IssuerPub, s.cfg.NowFn(), caller, s.cfg.NodeID, req.Scope); err != nil {
+	if err := req.Token.Verify(s.cfg.IssuerPub, s.now(), caller, s.cfg.NodeID, req.Scope); err != nil {
 		seq, h := s.appendAudit(caller, req.Token.Principal, req.Scope, action, targetSHA, bioID, "DENY", err.Error())
 		return seq, h, err
 	}
@@ -614,7 +795,7 @@ func (s *Server) authorize(caller string, req Request, allowedScopes []string, a
 }
 
 func setConnDeadline(ctx context.Context, c net.Conn, d time.Duration) bool {
-	if ctx.Err() != nil {
+	if ctx == nil || c == nil || ctx.Err() != nil {
 		return false
 	}
 	_ = c.SetDeadline(time.Now().Add(d))
@@ -626,7 +807,7 @@ func setConnDeadline(ctx context.Context, c net.Conn, d time.Duration) bool {
 }
 
 func clearConnDeadline(ctx context.Context, c net.Conn) bool {
-	if ctx.Err() != nil {
+	if ctx == nil || c == nil || ctx.Err() != nil {
 		return false
 	}
 	_ = c.SetDeadline(time.Time{})
@@ -638,7 +819,7 @@ func clearConnDeadline(ctx context.Context, c net.Conn) bool {
 }
 
 func setConnReadDeadline(ctx context.Context, c net.Conn, d time.Duration) bool {
-	if ctx.Err() != nil {
+	if ctx == nil || c == nil || ctx.Err() != nil {
 		return false
 	}
 	_ = c.SetReadDeadline(time.Now().Add(d))
@@ -650,7 +831,7 @@ func setConnReadDeadline(ctx context.Context, c net.Conn, d time.Duration) bool 
 }
 
 func setConnWriteDeadline(ctx context.Context, c net.Conn, d time.Duration) bool {
-	if ctx.Err() != nil {
+	if ctx == nil || c == nil || ctx.Err() != nil {
 		return false
 	}
 	_ = c.SetWriteDeadline(time.Now().Add(d))
@@ -664,14 +845,26 @@ func setConnWriteDeadline(ctx context.Context, c net.Conn, d time.Duration) bool
 // reply writes one response frame to an authenticated peer under a per-frame write deadline, so a peer that
 // stops reading cannot hold a handler (and its connection slot) until Server.Close.
 func (s *Server) reply(c net.Conn, v any) error {
-	if !setConnWriteDeadline(s.ctx, c, s.frameWriteTimeout()) {
+	if s == nil || !setConnWriteDeadline(s.ctx, c, s.frameWriteTimeout()) {
 		return context.Canceled
 	}
 	return writeFrame(c, v)
 }
 
 func (s *Server) handleConn(rawConn net.Conn, releasePre func()) {
+	if rawConn == nil {
+		if releasePre != nil {
+			releasePre()
+		}
+		return
+	}
 	defer rawConn.Close()
+	if s == nil {
+		if releasePre != nil {
+			releasePre()
+		}
+		return
+	}
 	tc, ok := rawConn.(*tls.Conn)
 	if !ok {
 		return
@@ -696,7 +889,9 @@ func (s *Server) handleConn(rawConn net.Conn, releasePre func()) {
 	if err != nil {
 		return
 	}
-	releasePre()
+	if releasePre != nil {
+		releasePre()
+	}
 
 	if !clearConnDeadline(s.ctx, tc) {
 		return
@@ -739,6 +934,9 @@ func (s *Server) handleConn(rawConn net.Conn, releasePre func()) {
 }
 
 func (s *Server) handleExec(tc *tls.Conn, caller string, req Request) {
+	if s == nil || tc == nil {
+		return
+	}
 	norm, err := biometric.NormalizeCommand(req.Argv)
 	if err != nil {
 		_ = s.reply(tc, Response{OK: false, Error: err.Error()})
@@ -784,6 +982,9 @@ func (s *Server) handleExec(tc *tls.Conn, caller string, req Request) {
 }
 
 func (s *Server) handleFSRead(tc *tls.Conn, caller string, req Request) {
+	if s == nil || tc == nil {
+		return
+	}
 	if s.cfg.SandboxFS == nil {
 		_ = s.reply(tc, Response{OK: false, Error: "sandbox filesystem not configured"})
 		return
@@ -879,8 +1080,17 @@ func newTransferSessionID() (string, error) {
 }
 
 func (s *Server) createTransferSession(caller, tokenID, scope string, m *transfer.Manifest, expected map[string]int, missing []transfer.ChunkSpec) (*transferSession, error) {
+	if s == nil || m == nil {
+		return nil, ErrTransferSessionRequired
+	}
+	if strings.TrimSpace(caller) == "" || !capability.IsValidScope(scope) {
+		return nil, ErrTransferSessionRequired
+	}
 	var missingBytes int64
 	for _, ch := range missing {
+		if ch.Size <= 0 || missingBytes > math.MaxInt64-int64(ch.Size) {
+			return nil, fmt.Errorf("%w: invalid missing chunk size", ErrTransferQuotaExceeded)
+		}
 		missingBytes += int64(ch.Size)
 	}
 	maxCap := s.maxTransferBytes()
@@ -897,7 +1107,7 @@ func (s *Server) createTransferSession(caller, tokenID, scope string, m *transfe
 			expB3[ch.SHA256] = ch.BLAKE3
 		}
 	}
-	now := s.cfg.NowFn()
+	now := s.now()
 	sess := &transferSession{
 		id:             id,
 		caller:         caller,
@@ -916,8 +1126,11 @@ func (s *Server) createTransferSession(caller, tokenID, scope string, m *transfe
 	}
 	s.sessMu.Lock()
 	defer s.sessMu.Unlock()
+	if s.sessions == nil {
+		s.sessions = make(map[string]*transferSession)
+	}
 	for k, existing := range s.sessions {
-		if now.After(existing.expiresAt) {
+		if existing == nil || now.After(existing.expiresAt) {
 			delete(s.sessions, k)
 		}
 	}
@@ -926,7 +1139,7 @@ func (s *Server) createTransferSession(caller, tokenID, scope string, m *transfe
 	}
 	perToken := 0
 	for _, existing := range s.sessions {
-		if existing.tokenKey == sess.tokenKey {
+		if existing != nil && existing.tokenKey == sess.tokenKey {
 			perToken++
 		}
 	}
@@ -938,13 +1151,13 @@ func (s *Server) createTransferSession(caller, tokenID, scope string, m *transfe
 }
 
 func (s *Server) lookupTransferSession(sessionID, caller, scope string) (*transferSession, error) {
-	if sessionID == "" {
+	if s == nil || sessionID == "" {
 		return nil, ErrTransferSessionRequired
 	}
-	now := s.cfg.NowFn()
+	now := s.now()
 	s.sessMu.Lock()
 	sess, ok := s.sessions[sessionID]
-	if ok && now.After(sess.expiresAt) {
+	if ok && (sess == nil || now.After(sess.expiresAt)) {
 		delete(s.sessions, sessionID)
 		ok = false
 		sess = nil
@@ -957,7 +1170,7 @@ func (s *Server) lookupTransferSession(sessionID, caller, scope string) (*transf
 }
 
 func (s *Server) deleteTransferSession(sessionID string) {
-	if sessionID == "" {
+	if s == nil || sessionID == "" {
 		return
 	}
 	s.sessMu.Lock()
@@ -966,10 +1179,13 @@ func (s *Server) deleteTransferSession(sessionID string) {
 }
 
 func (s *Server) authorizeAndReserveChunk(sess *transferSession, caller string, req Request) (uint64, string, int, error) {
+	if s == nil || sess == nil {
+		return 0, "", 0, ErrTransferSessionRequired
+	}
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
 
-	now := s.cfg.NowFn()
+	now := s.now()
 	if now.After(sess.expiresAt) {
 		s.deleteTransferSession(sess.id)
 		seq, h := s.appendAudit(caller, req.Token.Principal, req.Scope, "transfer_put:"+req.ChunkSHA256, req.ChunkSHA256, bioKeyID(req.Biometric), "DENY", ErrTransferSessionRequired.Error())
@@ -990,11 +1206,14 @@ func (s *Server) authorizeAndReserveChunk(sess *transferSession, caller string, 
 		sess.authorized = true
 		if req.Biometric != nil {
 			sess.bioNonce = req.Biometric.NonceHex
+			sess.bioKeyID = req.Biometric.KeyID
 			sess.bioExpiresAt = req.Biometric.ExpiresAtUnix
 		}
 	} else {
 		if req.Biometric == nil ||
 			req.Biometric.NonceHex != sess.bioNonce ||
+			(sess.bioKeyID != "" && req.Biometric.KeyID != sess.bioKeyID) ||
+			req.Biometric.ExpiresAtUnix != sess.bioExpiresAt ||
 			req.Biometric.Scope != req.Scope ||
 			req.Biometric.TargetSHA256 != sess.fileSHA256 ||
 			req.Biometric.CallerNodeID != caller ||
@@ -1035,7 +1254,7 @@ func (s *Server) authorizeAndReserveChunk(sess *transferSession, caller string, 
 			return seq, h, 0, transfer.ErrBadBlake3Hash
 		}
 	}
-	if expB3 := sess.expectedBLAKE3[req.ChunkSHA256]; expB3 != "" && req.ChunkBLAKE3 != "" && req.ChunkBLAKE3 != expB3 {
+	if expB3 := sess.expectedBLAKE3[req.ChunkSHA256]; expB3 != "" && req.ChunkBLAKE3 != expB3 {
 		s.appendAudit(caller, req.Token.Principal, req.Scope, "transfer_put:"+req.ChunkSHA256, req.ChunkSHA256, bioKeyID(req.Biometric), "DENY", transfer.ErrBadBlake3Hash.Error())
 		return seq, h, 0, transfer.ErrBadBlake3Hash
 	}
@@ -1043,12 +1262,18 @@ func (s *Server) authorizeAndReserveChunk(sess *transferSession, caller string, 
 		s.appendAudit(caller, req.Token.Principal, req.Scope, "transfer_put:"+req.ChunkSHA256, req.ChunkSHA256, bioKeyID(req.Biometric), "DENY", ErrTransferQuotaExceeded.Error())
 		return seq, h, 0, ErrTransferQuotaExceeded
 	}
+	if sess.receivedChunks == nil {
+		sess.receivedChunks = make(map[string]bool)
+	}
 	sess.receivedChunks[req.ChunkSHA256] = true
 	sess.remainingBytes -= int64(expSize)
 	return seq, h, expSize, nil
 }
 
 func releaseChunkReservation(sess *transferSession, chunkSHA256 string, expSize int) {
+	if sess == nil {
+		return
+	}
 	sess.mu.Lock()
 	if sess.receivedChunks[chunkSHA256] {
 		delete(sess.receivedChunks, chunkSHA256)
@@ -1058,6 +1283,9 @@ func releaseChunkReservation(sess *transferSession, chunkSHA256 string, expSize 
 }
 
 func (s *Server) handleTransferPlan(tc *tls.Conn, caller string, req Request) {
+	if s == nil || tc == nil {
+		return
+	}
 	if s.cfg.ChunkStore == nil || req.Manifest == nil {
 		_ = s.reply(tc, Response{OK: false, Error: "chunk store and manifest required"})
 		return
@@ -1073,7 +1301,7 @@ func (s *Server) handleTransferPlan(tc *tls.Conn, caller string, req Request) {
 		_ = s.reply(tc, Response{OK: false, Error: err.Error(), AuditSeq: seq, AuditHash: h})
 		return
 	}
-	if err := req.Token.Verify(s.cfg.IssuerPub, s.cfg.NowFn(), caller, s.cfg.NodeID, req.Scope); err != nil {
+	if err := req.Token.Verify(s.cfg.IssuerPub, s.now(), caller, s.cfg.NodeID, req.Scope); err != nil {
 		seq, h := s.appendAudit(caller, req.Token.Principal, req.Scope, "transfer_plan", req.Manifest.FileSHA256, "", "DENY", err.Error())
 		_ = s.reply(tc, Response{OK: false, Error: err.Error(), AuditSeq: seq, AuditHash: h})
 		return
@@ -1104,6 +1332,9 @@ func (s *Server) handleTransferPlan(tc *tls.Conn, caller string, req Request) {
 }
 
 func (s *Server) handleTransferPut(tc *tls.Conn, caller string, req Request) {
+	if s == nil || tc == nil {
+		return
+	}
 	if s.cfg.ChunkStore == nil {
 		_ = s.reply(tc, Response{OK: false, Error: "chunk store not configured"})
 		return
@@ -1147,7 +1378,29 @@ func (s *Server) handleTransferPut(tc *tls.Conn, caller string, req Request) {
 	_ = s.reply(tc, Response{OK: true, AuditSeq: seq, AuditHash: h})
 }
 
+func sessionBioMatchesCommit(sess *transferSession, caller, nodeID string, req Request, now time.Time) bool {
+	if sess == nil || req.Manifest == nil || req.Biometric == nil {
+		return false
+	}
+	return sess.authorized &&
+		sess.fileSHA256 == req.Manifest.FileSHA256 &&
+		sess.fileSize == req.Manifest.FileSize &&
+		(sess.fileBLAKE3 == "" || req.Manifest.FileBLAKE3 == sess.fileBLAKE3) &&
+		req.Biometric.NonceHex == sess.bioNonce &&
+		(sess.bioKeyID == "" || req.Biometric.KeyID == sess.bioKeyID) &&
+		req.Biometric.ExpiresAtUnix == sess.bioExpiresAt &&
+		req.Biometric.Scope == req.Scope &&
+		req.Biometric.TargetSHA256 == sess.fileSHA256 &&
+		req.Biometric.CallerNodeID == caller &&
+		req.Biometric.TargetNodeID == nodeID &&
+		now.UTC().Unix() <= sess.bioExpiresAt &&
+		!now.After(sess.expiresAt)
+}
+
 func (s *Server) handleTransferCommit(tc *tls.Conn, caller string, req Request) {
+	if s == nil || tc == nil {
+		return
+	}
 	if s.cfg.ChunkStore == nil || req.Manifest == nil {
 		_ = s.reply(tc, Response{OK: false, Error: "chunk store and manifest required"})
 		return
@@ -1168,19 +1421,8 @@ func (s *Server) handleTransferCommit(tc *tls.Conn, caller string, req Request) 
 	if req.TransferSessionID != "" {
 		if sess, serr := s.lookupTransferSession(req.TransferSessionID, caller, req.Scope); serr == nil {
 			sess.mu.Lock()
-			now := s.cfg.NowFn()
-			if sess.authorized &&
-				sess.fileSHA256 == req.Manifest.FileSHA256 &&
-				sess.fileSize == req.Manifest.FileSize &&
-				(sess.fileBLAKE3 == "" || req.Manifest.FileBLAKE3 == sess.fileBLAKE3) &&
-				req.Biometric != nil &&
-				req.Biometric.NonceHex == sess.bioNonce &&
-				req.Biometric.Scope == req.Scope &&
-				req.Biometric.TargetSHA256 == sess.fileSHA256 &&
-				req.Biometric.CallerNodeID == caller &&
-				req.Biometric.TargetNodeID == s.cfg.NodeID &&
-				now.UTC().Unix() <= sess.bioExpiresAt &&
-				!now.After(sess.expiresAt) {
+			now := s.now()
+			if sessionBioMatchesCommit(sess, caller, s.cfg.NodeID, req, now) {
 				if fErr := s.checkFleetPolicy(caller, req.Scope); fErr != nil {
 					seq, h = s.appendAudit(caller, req.Token.Principal, req.Scope, "transfer_commit:"+req.DestRelPath, req.Manifest.FileSHA256, bioKeyID(req.Biometric), "DENY", fErr.Error())
 					sess.mu.Unlock()
@@ -1225,6 +1467,9 @@ func (s *Server) handleTransferCommit(tc *tls.Conn, caller string, req Request) 
 }
 
 func (s *Server) handleTransferAbort(tc *tls.Conn, caller string, req Request) {
+	if s == nil || tc == nil {
+		return
+	}
 	if req.Scope != capability.ScopeFSPut && req.Scope != capability.ScopeDeployBundle {
 		_ = s.reply(tc, Response{OK: false, Error: capability.ErrScopeDenied.Error()})
 		return
@@ -1234,7 +1479,7 @@ func (s *Server) handleTransferAbort(tc *tls.Conn, caller string, req Request) {
 		_ = s.reply(tc, Response{OK: false, Error: err.Error(), AuditSeq: seq, AuditHash: h})
 		return
 	}
-	if err := req.Token.Verify(s.cfg.IssuerPub, s.cfg.NowFn(), caller, s.cfg.NodeID, req.Scope); err != nil {
+	if err := req.Token.Verify(s.cfg.IssuerPub, s.now(), caller, s.cfg.NodeID, req.Scope); err != nil {
 		seq, h := s.appendAudit(caller, req.Token.Principal, req.Scope, "transfer_abort", req.TransferSessionID, "", "DENY", err.Error())
 		_ = s.reply(tc, Response{OK: false, Error: err.Error(), AuditSeq: seq, AuditHash: h})
 		return
@@ -1254,6 +1499,9 @@ func (s *Server) handleTransferAbort(tc *tls.Conn, caller string, req Request) {
 }
 
 func (s *Server) handleADBConnect(tc *tls.Conn, caller string, req Request) {
+	if s == nil || tc == nil {
+		return
+	}
 	if err := s.checkFleetPolicy(caller, req.Scope); err != nil {
 		bioID := ""
 		if req.Biometric != nil {
@@ -1333,29 +1581,40 @@ type Client struct {
 }
 
 func (c *Client) dialTimeout() time.Duration {
-	if c.DialTimeout > 0 {
+	if c != nil && c.DialTimeout > 0 {
 		return c.DialTimeout
 	}
 	return DefaultDialTimeout
 }
 
 func (c *Client) frameReadTimeout() time.Duration {
-	if c.FrameReadTimeout > 0 {
+	if c != nil && c.FrameReadTimeout > 0 {
 		return c.FrameReadTimeout
 	}
 	return DefaultFrameReadTimeout
 }
 
 func (c *Client) frameWriteTimeout() time.Duration {
-	if c.FrameWriteTimeout > 0 {
+	if c != nil && c.FrameWriteTimeout > 0 {
 		return c.FrameWriteTimeout
 	}
 	return DefaultFrameWriteTimeout
 }
 
+const (
+	maxClientRetries   = 10
+	maxClientRetryWait = 30 * time.Second
+)
+
 func (c *Client) maxRetries() int {
+	if c == nil {
+		return DefaultRPCMaxRetries
+	}
 	if c.MaxRetries < 0 {
 		return 0
+	}
+	if c.MaxRetries > maxClientRetries {
+		return maxClientRetries
 	}
 	if c.MaxRetries > 0 {
 		return c.MaxRetries
@@ -1363,28 +1622,44 @@ func (c *Client) maxRetries() int {
 	return DefaultRPCMaxRetries
 }
 
+func (c *Client) retryWait(attempt int) time.Duration {
+	if attempt <= 0 {
+		return 0
+	}
+	base := c.retryDelay()
+	if base > maxClientRetryWait/time.Duration(attempt) {
+		return maxClientRetryWait
+	}
+	return base * time.Duration(attempt)
+}
+
 func (c *Client) retryDelay() time.Duration {
-	if c.RetryDelay > 0 {
+	if c != nil && c.RetryDelay > 0 {
 		return c.RetryDelay
 	}
 	return DefaultRPCRetryDelay
 }
 
 func (c *Client) effectiveTimeout(ctx context.Context, maxDur time.Duration) time.Duration {
-	if dl, ok := ctx.Deadline(); ok {
-		rem := time.Until(dl)
-		if rem <= 0 {
-			return time.Millisecond
-		}
-		if rem < maxDur {
-			return rem
+	if maxDur <= 0 {
+		maxDur = DefaultFrameReadTimeout
+	}
+	if ctx != nil {
+		if dl, ok := ctx.Deadline(); ok {
+			rem := time.Until(dl)
+			if rem <= 0 {
+				return time.Millisecond
+			}
+			if rem < maxDur {
+				return rem
+			}
 		}
 	}
 	return maxDur
 }
 
 func isTransientNetErr(ctx context.Context, err error) bool {
-	if err == nil || ctx.Err() != nil {
+	if err == nil || (ctx != nil && ctx.Err() != nil) || ctx == nil {
 		return false
 	}
 	if errors.Is(err, ErrFrameTooLarge) ||
@@ -1416,6 +1691,20 @@ func isTransientNetErr(ctx context.Context, err error) bool {
 }
 
 func (c *Client) dial(ctx context.Context, addr string) (*tls.Conn, error) {
+	if c == nil {
+		return nil, errors.New("proto: client is nil")
+	}
+	if strings.TrimSpace(addr) == "" {
+		return nil, errors.New("proto: invalid dial address")
+	}
+	for i := 0; i < len(addr); i++ {
+		if addr[i] < 0x20 || addr[i] == 0x7f {
+			return nil, errors.New("proto: dial address contains control character")
+		}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	prov := c.CertProvider
 	if prov == nil && c.Rotator != nil {
 		prov = c.Rotator
@@ -1445,11 +1734,14 @@ func (c *Client) dial(ctx context.Context, addr string) (*tls.Conn, error) {
 }
 
 func (c *Client) dialWithRetry(ctx context.Context, addr string) (*tls.Conn, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	retries := c.maxRetries()
 	var lastErr error
 	for attempt := 0; attempt <= retries; attempt++ {
 		if attempt > 0 {
-			wait := c.retryDelay() * time.Duration(attempt)
+			wait := c.retryWait(attempt)
 			t := time.NewTimer(wait)
 			select {
 			case <-ctx.Done():
@@ -1492,6 +1784,12 @@ func closeTLSFast(tc *tls.Conn, fast bool) {
 }
 
 func (c *Client) rpcOnce(ctx context.Context, addr string, req Request, retryDial bool) (resp Response, err error) {
+	if c == nil {
+		return Response{}, errors.New("proto: client is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var conn *tls.Conn
 	if retryDial {
 		conn, err = c.dialWithRetry(ctx, addr)
@@ -1518,6 +1816,12 @@ func (c *Client) rpcOnce(ctx context.Context, addr string, req Request, retryDia
 }
 
 func (c *Client) rpc(ctx context.Context, addr string, req Request) (Response, error) {
+	if c == nil {
+		return Response{}, errors.New("proto: client is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if !isIdempotentMethod(req.Method) {
 		return c.rpcOnce(ctx, addr, req, true)
 	}
@@ -1525,7 +1829,7 @@ func (c *Client) rpc(ctx context.Context, addr string, req Request) (Response, e
 	var lastErr error
 	for attempt := 0; attempt <= retries; attempt++ {
 		if attempt > 0 {
-			wait := c.retryDelay() * time.Duration(attempt)
+			wait := c.retryWait(attempt)
 			t := time.NewTimer(wait)
 			select {
 			case <-ctx.Done():
@@ -1547,11 +1851,11 @@ func (c *Client) rpc(ctx context.Context, addr string, req Request) (Response, e
 }
 
 func (c *Client) abortTransferSession(ctx context.Context, addr string, tok capability.Token, scope, sessionID string) {
-	if sessionID == "" {
+	if c == nil || sessionID == "" {
 		return
 	}
 	abortCtx := ctx
-	if abortCtx.Err() != nil {
+	if abortCtx == nil || abortCtx.Err() != nil {
 		abortCtx = context.Background()
 	}
 	aCtx, cancel := context.WithTimeout(abortCtx, 2*time.Second)
@@ -1601,6 +1905,23 @@ func (c *Client) TransferFile(ctx context.Context, addr string, tok capability.T
 // stops after uploading that many chunks (simulating a Wi-Fi/5G drop) and returns
 // transfer.ErrTransferInterrupted so a subsequent call resumes from remaining chunks.
 func (c *Client) TransferFileParallel(ctx context.Context, addr string, tok capability.Token, bio *biometric.Assertion, scope, srcPath, destRelPath string, chunkSize, workers, abortAfterChunks int) (Response, int, error) {
+	if c == nil {
+		return Response{}, 0, errors.New("proto: client is nil")
+	}
+	if strings.TrimSpace(addr) == "" {
+		return Response{}, 0, errors.New("proto: invalid dial address")
+	}
+	for i := 0; i < len(addr); i++ {
+		if addr[i] < 0x20 || addr[i] == 0x7f {
+			return Response{}, 0, errors.New("proto: dial address contains control character")
+		}
+	}
+	if _, err := transfer.ValidateRelativeDestPath(destRelPath); err != nil {
+		return Response{}, 0, ErrUnsafeDestPath
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if workers <= 0 {
 		workers = 4
 	}
@@ -1724,6 +2045,22 @@ func (c *Client) TransferFileParallel(ctx context.Context, addr string, tok capa
 
 // DialADB opens a policy-checked, PQ-mTLS-encrypted ADB stream to the remote device.
 func (c *Client) DialADB(ctx context.Context, addr string, tok capability.Token, bio *biometric.Assertion, scope, action, targetSHA256 string) (net.Conn, error) {
+	if c == nil {
+		return nil, errors.New("proto: client is nil")
+	}
+	if strings.TrimSpace(addr) == "" {
+		return nil, errors.New("proto: invalid dial address")
+	}
+	for _, s := range []string{addr, action, targetSHA256} {
+		for i := 0; i < len(s); i++ {
+			if s[i] < 0x20 || s[i] == 0x7f {
+				return nil, errors.New("proto: control character in ADB dial parameter")
+			}
+		}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	conn, err := c.dialWithRetry(ctx, addr)
 	if err != nil {
 		return nil, err

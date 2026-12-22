@@ -10,10 +10,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -62,31 +65,239 @@ type Server struct {
 
 var safe = regexp.MustCompile(`^[A-Za-z0-9._@-]{1,120}$`)
 
-// Load reads saved device state.
+func unmarshalStrictJSON(raw []byte, dst any) error {
+	return unmarshalStrictJSONOpts(raw, dst, false)
+}
+
+func unmarshalStrictJSONOpts(raw []byte, dst any, skipFoldRootMap bool) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if err := scanNoDupKeys(dec, tok, skipFoldRootMap, 0); err != nil {
+		return err
+	}
+	if extra, err := dec.Token(); err != io.EOF {
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("unexpected trailing JSON token %v", extra)
+	}
+	return json.Unmarshal(raw, dst)
+}
+
+const maxJSONDepth = 64
+
+func scanNoDupKeys(dec *json.Decoder, tok json.Token, skipFoldRootMap bool, depth int) error {
+	if depth > maxJSONDepth {
+		return fmt.Errorf("JSON nesting depth exceeds maximum %d", maxJSONDepth)
+	}
+	d, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch d {
+	case '{':
+		seen := make(map[string]struct{})
+		seenFold := make(map[string]struct{})
+		skipFold := skipFoldRootMap && depth == 0
+		for dec.More() {
+			kt, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			k, ok := kt.(string)
+			if !ok {
+				return errors.New("expected string JSON key")
+			}
+			if _, dup := seen[k]; dup {
+				return fmt.Errorf("duplicate JSON key %q", k)
+			}
+			seen[k] = struct{}{}
+			if !skipFold {
+				lk := strings.ToLower(k)
+				if _, dup := seenFold[lk]; dup {
+					return fmt.Errorf("duplicate JSON key (case-folded) %q", k)
+				}
+				seenFold[lk] = struct{}{}
+			}
+			vt, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			if err := scanNoDupKeys(dec, vt, false, depth+1); err != nil {
+				return err
+			}
+		}
+		if _, err := dec.Token(); err != nil {
+			return err
+		}
+	case '[':
+		for dec.More() {
+			vt, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			if err := scanNoDupKeys(dec, vt, false, depth+1); err != nil {
+				return err
+			}
+		}
+		if _, err := dec.Token(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Load reads saved device state, refusing symlinks and non-regular files.
 func (s *Server) Load() error {
-	s.devices, s.recent = map[string]*Device{}, map[string][]time.Time{}
-	b, err := os.ReadFile(s.StatePath)
+	if s == nil {
+		return errors.New("enroll: server not initialized")
+	}
+	if strings.TrimSpace(s.StatePath) == "" {
+		return errors.New("enroll: state path is empty")
+	}
+	for i := 0; i < len(s.StatePath); i++ {
+		if s.StatePath[i] < 0x20 || s.StatePath[i] == 0x7f {
+			return errors.New("enroll: state path contains control character")
+		}
+	}
+	f, err := openFileNoFollow(s.StatePath, os.O_RDONLY, 0)
 	if os.IsNotExist(err) {
+		s.mu.Lock()
+		s.devices, s.recent = map[string]*Device{}, map[string][]time.Time{}
+		s.mu.Unlock()
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal(b, &s.devices)
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		return os.ErrInvalid
+	}
+	if nlink, ok := fileNlink(fi); ok && nlink != 1 {
+		return errors.New("enroll: hardlinked state file refused")
+	}
+	const maxStateBytes = 16 << 20
+	if fi.Size() > maxStateBytes {
+		return errors.New("enroll: state file exceeds 16 MiB limit")
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxStateBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(b) > maxStateBytes {
+		return errors.New("enroll: state file exceeds 16 MiB limit")
+	}
+	loaded := map[string]*Device{}
+	if err := unmarshalStrictJSONOpts(b, &loaded, true); err != nil {
+		return err
+	}
+	for id, d := range loaded {
+		if d == nil {
+			delete(loaded, id)
+		}
+	}
+	s.mu.Lock()
+	s.devices = loaded
+	s.recent = map[string][]time.Time{}
+	s.mu.Unlock()
+	return nil
 }
 
 func (s *Server) save() error {
-	b, _ := json.MarshalIndent(s.devices, "", " ")
-	tmp := s.StatePath + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	if s == nil {
+		return errors.New("enroll: server not initialized")
+	}
+	if strings.TrimSpace(s.StatePath) == "" {
+		return errors.New("enroll: state path is empty")
+	}
+	for i := 0; i < len(s.StatePath); i++ {
+		if s.StatePath[i] < 0x20 || s.StatePath[i] == 0x7f {
+			return errors.New("enroll: state path contains control character")
+		}
+	}
+	b, err := json.MarshalIndent(s.devices, "", " ")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.StatePath)
+	tmp, err := os.CreateTemp(filepath.Dir(s.StatePath), ".enroll-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(b); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, s.StatePath); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 func (s *Server) authed(r *http.Request) bool {
-	got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	return s.Secret != "" && subtle.ConstantTimeCompare([]byte(got), []byte(s.Secret)) == 1
+	if s == nil || r == nil || strings.TrimSpace(s.Secret) == "" {
+		return false
+	}
+	for i := 0; i < len(s.Secret); i++ {
+		if s.Secret[i] < 0x20 || s.Secret[i] == 0x7f {
+			return false
+		}
+	}
+	got, hasBearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	return hasBearer && subtle.ConstantTimeCompare([]byte(got), []byte(s.Secret)) == 1
+}
+
+func isSafeID(id string) bool {
+	return id != "." && id != ".." && safe.MatchString(id)
+}
+
+func isSafeDeviceName(name string) bool {
+	if len(name) > 128 {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		if name[i] < 0x20 || name[i] == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func keyTTLMinutes(ttl time.Duration) int {
+	mins := int(ttl.Minutes())
+	if ttl%time.Minute > 0 {
+		mins++
+	}
+	if mins < 1 {
+		return 1
+	}
+	return mins
 }
 
 // EnrollRequest comes from a trusted service that already authenticated the device.
@@ -104,14 +315,34 @@ type EnrollResponse struct {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if w == nil {
+		return
+	}
+	if s == nil {
+		httpErr(w, 503, "unavailable", "Enroll service not initialized.")
+		return
+	}
+	if r == nil || r.URL == nil {
+		httpErr(w, 400, "bad_request", "Invalid request.")
+		return
+	}
 	if !s.authed(r) {
 		httpErr(w, 401, "unauthorized", "Service credential missing or wrong.")
 		return
 	}
 	switch {
 	case r.Method == "POST" && r.URL.Path == "/v1/enroll":
+		if r.Body == nil {
+			httpErr(w, 400, "bad_request", "Body must be JSON.")
+			return
+		}
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
+		if err != nil {
+			httpErr(w, 400, "bad_request", "Body must be JSON.")
+			return
+		}
 		var req EnrollRequest
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		if err := unmarshalStrictJSON(raw, &req); err != nil {
 			httpErr(w, 400, "bad_request", "Body must be JSON.")
 			return
 		}
@@ -122,7 +353,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		json.NewEncoder(w).Encode(res)
 	case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/v1/devices/"):
-		n, err := s.Remove(r.Context(), strings.TrimPrefix(r.URL.Path, "/v1/devices/"))
+		devID := strings.TrimPrefix(r.URL.Path, "/v1/devices/")
+		if !isSafeID(devID) {
+			httpErr(w, 400, "bad_request", "Invalid device_id.")
+			return
+		}
+		n, err := s.Remove(r.Context(), devID)
 		if err != nil {
 			httpErr(w, 500, "remove_failed", err.Error())
 			return
@@ -134,46 +370,119 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // Enroll issues a single-use key bound to the account's network user.
+func isSafeControlURL(u string) bool {
+	if u == "" || strings.TrimSpace(u) != u {
+		return false
+	}
+	for i := 0; i < len(u); i++ {
+		if u[i] < 0x20 || u[i] == 0x7f {
+			return false
+		}
+	}
+	parsed, err := url.Parse(u)
+	if err != nil || parsed.Host == "" {
+		return false
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return false
+	}
+	if parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return false
+	}
+	return true
+}
+
 func (s *Server) Enroll(ctx context.Context, req EnrollRequest) (*EnrollResponse, int, error) {
-	if !safe.MatchString(req.Account) || !safe.MatchString(req.DeviceID) {
+	if s == nil || s.HS == nil {
+		return nil, 503, errors.New("enroll: service not initialized")
+	}
+	if strings.TrimSpace(s.StatePath) == "" {
+		return nil, 500, errors.New("enroll: state path is empty")
+	}
+	for i := 0; i < len(s.StatePath); i++ {
+		if s.StatePath[i] < 0x20 || s.StatePath[i] == 0x7f {
+			return nil, 500, errors.New("enroll: state path contains control character")
+		}
+	}
+	if s.ControlURL != "" && !isSafeControlURL(s.ControlURL) {
+		return nil, 500, errors.New("enroll: invalid coordinator URL")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !isSafeID(req.Account) || !isSafeID(req.DeviceID) {
 		return nil, 400, errors.New("account and device_id must be 1-120 of A-Z a-z 0-9 . _ @ -")
+	}
+	if !isSafeDeviceName(req.DeviceName) {
+		return nil, 400, errors.New("device_name must be <=128 printable bytes without control characters")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.devices == nil {
+		s.devices = map[string]*Device{}
+	}
+	if s.recent == nil {
+		s.recent = map[string][]time.Time{}
+	}
 	now := time.Now()
-	var keep []time.Time
-	for _, t := range s.recent[req.Account] {
-		if now.Sub(t) < time.Minute {
-			keep = append(keep, t)
+	for acct, ts := range s.recent {
+		var pruned []time.Time
+		for _, t := range ts {
+			if now.Sub(t) < time.Minute {
+				pruned = append(pruned, t)
+			}
+		}
+		if len(pruned) == 0 {
+			delete(s.recent, acct)
+		} else {
+			s.recent[acct] = pruned
 		}
 	}
+	keep := s.recent[req.Account]
 	if len(keep) >= 10 {
 		return nil, 429, errors.New("too many enrolments for this account; try again in a minute")
 	}
 	s.recent[req.Account] = append(keep, now)
-	if d, ok := s.devices[req.DeviceID]; ok && d.Account != req.Account {
+	if d, ok := s.devices[req.DeviceID]; ok && d != nil && d.Account != req.Account {
 		return nil, 409, errors.New("device belongs to another account")
 	}
 	uid, err := s.HS.EnsureUser(ctx, req.Account)
 	if err != nil {
 		return nil, 502, fmt.Errorf("coordination server: %w", err)
 	}
+	if s.KeyTTL > 0 && s.KeyTTL < time.Second {
+		return nil, 500, errors.New("enroll: KeyTTL must be at least 1s when set")
+	}
 	ttl := s.KeyTTL
-	if ttl == 0 {
+	if ttl <= 0 {
 		ttl = 10 * time.Minute
 	}
 	key, kid, err := s.HS.CreateKey(ctx, uid, ttl)
 	if err != nil {
 		return nil, 502, fmt.Errorf("coordination server: %w", err)
 	}
-	d := s.devices[req.DeviceID]
-	if d == nil {
+	d, existed := s.devices[req.DeviceID]
+	if existed && d == nil {
+		existed = false
+	}
+	var prevName string
+	var prevKeyIDs []uint64
+	if !existed {
 		d = &Device{Account: req.Account}
 		s.devices[req.DeviceID] = d
+	} else {
+		prevName = d.Name
+		prevKeyIDs = append([]uint64(nil), d.KeyIDs...)
 	}
 	d.Name = req.DeviceName
 	d.KeyIDs = append(d.KeyIDs, kid)
 	if err := s.save(); err != nil {
+		if !existed {
+			delete(s.devices, req.DeviceID)
+		} else {
+			d.Name = prevName
+			d.KeyIDs = prevKeyIDs
+		}
 		return nil, 500, err
 	}
 	log.Printf("enroll: account=%s device=%s key_id=%d", req.Account, req.DeviceID, kid)
@@ -182,10 +491,20 @@ func (s *Server) Enroll(ctx context.Context, req EnrollRequest) (*EnrollResponse
 
 // Remove deletes every node the device ever enrolled and tells the relays.
 func (s *Server) Remove(ctx context.Context, deviceID string) (int, error) {
+	if !isSafeID(deviceID) {
+		return 0, errors.New("enroll: invalid device_id")
+	}
+	if s == nil || s.HS == nil {
+		return 0, errors.New("enroll: service not initialized")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d, ok := s.devices[deviceID]
-	if !ok {
+	if !ok || d == nil {
+		delete(s.devices, deviceID)
 		return 0, nil
 	}
 	keyIDs := map[uint64]bool{}
@@ -224,8 +543,12 @@ func (s *Server) Remove(ctx context.Context, deviceID string) (int, error) {
 		}
 	}
 	delete(s.devices, deviceID)
+	if err := s.save(); err != nil {
+		s.devices[deviceID] = d
+		return n, err
+	}
 	log.Printf("enroll: removed device=%s nodes=%d keys_expired=%d", deviceID, n, len(d.KeyIDs))
-	return n, s.save()
+	return n, nil
 }
 
 func httpErr(w http.ResponseWriter, code int, word, msg string) {
@@ -240,15 +563,46 @@ type CLI struct {
 }
 
 func (c CLI) run(ctx context.Context, out any, args ...string) error {
-	args = append([]string{"-c", c.Config, "-o", "json", "--force"}, args...)
-	cmd := exec.CommandContext(ctx, c.Bin, args...)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if c.Bin == "" || strings.TrimSpace(c.Bin) != c.Bin || c.Config == "" || strings.TrimSpace(c.Config) != c.Config {
+		return errors.New("headscale: invalid bin or config path")
+	}
+	for i := 0; i < len(c.Bin); i++ {
+		if c.Bin[i] < 0x20 || c.Bin[i] == 0x7f {
+			return errors.New("headscale: invalid bin path")
+		}
+	}
+	for i := 0; i < len(c.Config); i++ {
+		if c.Config[i] < 0x20 || c.Config[i] == 0x7f {
+			return errors.New("headscale: invalid config path")
+		}
+	}
+	if len(args) == 0 {
+		return errors.New("headscale: missing command arguments")
+	}
+	for _, a := range args {
+		for i := 0; i < len(a); i++ {
+			if a[i] < 0x20 || a[i] == 0x7f {
+				return errors.New("headscale: invalid argument control character")
+			}
+		}
+	}
+	sub := args[0]
+	fullArgs := append([]string{"-c", c.Config, "-o", "json", "--force"}, args...)
+	cmd := exec.CommandContext(ctx, c.Bin, fullArgs...)
 	var so, se bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &so, &se
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("headscale %s: %v: %s", args[5], err, strings.TrimSpace(lastLine(se.String())))
+		return fmt.Errorf("headscale %s: %v: %s", sub, err, strings.TrimSpace(lastLine(se.String())))
 	}
 	if out == nil {
 		return nil
+	}
+	const maxCLIOutBytes = 16 << 20
+	if so.Len() > maxCLIOutBytes {
+		return errors.New("headscale: output exceeds 16 MiB limit")
 	}
 	return json.Unmarshal(so.Bytes(), out)
 }
@@ -297,7 +651,7 @@ func (c CLI) CreateKey(ctx context.Context, userID uint64, ttl time.Duration) (s
 		ID  uint64 `json:"id"`
 		Key string `json:"key"`
 	}
-	err := c.run(ctx, &k, "preauthkeys", "create", "--user", fmt.Sprint(userID), "--expiration", fmt.Sprintf("%dm", int(ttl.Minutes())))
+	err := c.run(ctx, &k, "preauthkeys", "create", "--user", fmt.Sprint(userID), "--expiration", fmt.Sprintf("%dm", keyTTLMinutes(ttl)))
 	return k.Key, k.ID, err
 }
 

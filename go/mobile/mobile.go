@@ -71,6 +71,18 @@ func StartWithTun(dir, controlURL, authKey, hostname, tags string, tunFd int, mt
 }
 
 func startInternal(dir, controlURL, authKey, hostname, tags string, useTun bool, tunFd int, mtu int) error {
+	if dir == "" || strings.TrimSpace(dir) != dir || len(dir) > 4096 {
+		if useTun && tunFd > 0 {
+			vpqn.CloseRawFD(tunFd)
+		}
+		return errors.New("vpqn: invalid dir")
+	}
+	if hasControlChar(dir) || hasControlChar(controlURL) || hasControlChar(authKey) || hasControlChar(hostname) || hasControlChar(tags) {
+		if useTun && tunFd > 0 {
+			vpqn.CloseRawFD(tunFd)
+		}
+		return errors.New("vpqn: start argument contains control character")
+	}
 	mu.Lock()
 	if node != nil {
 		mu.Unlock()
@@ -102,7 +114,13 @@ func startInternal(dir, controlURL, authKey, hostname, tags string, useTun bool,
 		TunMTU:      mtu,
 	}
 	if tags != "" {
-		cfg.Tags = strings.Split(tags, ",")
+		var cleanTags []string
+		for _, rawTag := range strings.Split(tags, ",") {
+			if t := strings.TrimSpace(rawTag); t != "" {
+				cleanTags = append(cleanTags, t)
+			}
+		}
+		cfg.Tags = cleanTags
 	}
 	n, err := startNode(ctx, cfg)
 	if err != nil && errors.Is(err, vpqn.ErrNeedsKey) {
@@ -117,6 +135,9 @@ func startInternal(dir, controlURL, authKey, hostname, tags string, useTun bool,
 	mu.Lock()
 	defer mu.Unlock()
 	joining = nil
+	if err == nil && n == nil {
+		err = errors.New("vpqn: start returned nil node")
+	}
 	if err == nil && me.stopped {
 		n.Close()
 		err = errors.New("stopped while joining")
@@ -137,7 +158,10 @@ func get() (*vpqn.Node, error) {
 	}
 	select {
 	case <-node.LoggedOut: // removed or expired: the app asks the user to link again
-		cancel()
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
 		node = nil
 		return nil, vpqn.ErrLoggedOut
 	default:
@@ -151,12 +175,7 @@ func DevicesJSON(probe bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	d, err := n.Devices(context.Background(), probe)
-	if err != nil {
-		return "", err
-	}
-	b, _ := json.Marshal(d)
-	return string(b), nil
+	return asJSON(n.Devices(context.Background(), probe))
 }
 
 // DoctorJSON returns the assistant's findings as JSON.
@@ -165,16 +184,17 @@ func DoctorJSON() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	f, _ := n.Doctor(context.Background())
-	b, _ := json.Marshal(f)
-	return string(b), nil
+	return asJSON(n.Doctor(context.Background()))
 }
 
 func asJSON(v any, err error) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	b, _ := json.Marshal(v)
+	b, merr := json.Marshal(v)
+	if merr != nil {
+		return "", merr
+	}
 	return string(b), nil
 }
 
@@ -191,6 +211,9 @@ func HealthJSON() (string, error) {
 // connectivity callback (Wi-Fi to mobile data, airplane mode off) and on
 // wake from doze; reason is a short label for the event log.
 func Heal(reason string) error {
+	if hasControlChar(reason) {
+		return errors.New("vpqn: heal reason contains control character")
+	}
 	n, err := get()
 	if err != nil {
 		return err
@@ -210,6 +233,9 @@ func ExitNodesJSON() (string, error) {
 // SetExitNode routes this app's internet traffic through the named exit
 // node; "" turns it off.
 func SetExitNode(nameOrID string) error {
+	if hasControlChar(nameOrID) {
+		return errors.New("vpqn: exit node name contains control character")
+	}
 	n, err := get()
 	if err != nil {
 		return err
@@ -264,21 +290,37 @@ func CrashLog(path string) error {
 	if path == "" {
 		return debug.SetCrashOutput(nil, debug.CrashOptions{})
 	}
-	if !filepath.IsAbs(path) {
-		return errors.New("crash log path must be absolute")
+	if !filepath.IsAbs(path) || strings.TrimSpace(path) != path || len(path) > 4096 || hasControlChar(path) {
+		return errors.New("crash log path must be absolute without control characters")
 	}
-	if fi, err := os.Lstat(path); err == nil && !fi.Mode().IsRegular() {
-		return errors.New("crash log path must be a regular file")
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	f, err := openFileNoFollow(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
 	}
-	defer f.Close()                        // SetCrashOutput keeps its own copy of the descriptor
+	defer f.Close() // SetCrashOutput keeps its own copy of the descriptor
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		return errors.New("crash log path must be a regular file")
+	}
+	if nlink, ok := fileNlink(fi); ok && nlink != 1 {
+		return errors.New("crash log path must not be hardlinked")
+	}
 	if err := f.Chmod(0o600); err != nil { // an existing file is made private too
 		return err
 	}
 	return debug.SetCrashOutput(f, debug.CrashOptions{})
+}
+
+func hasControlChar(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 // Forget wipes this device's network identity in dir (node key, saved
@@ -289,7 +331,7 @@ func CrashLog(path string) error {
 func Forget(dir string) error {
 	mu.Lock()
 	defer mu.Unlock()
-	if !filepath.IsAbs(dir) || filepath.Clean(dir) == "/" {
+	if !filepath.IsAbs(dir) || strings.TrimSpace(dir) != dir || len(dir) > 4096 || hasControlChar(dir) || filepath.Clean(dir) == "/" {
 		return errors.New("forget: dir must be the app's absolute node directory")
 	}
 	if node != nil || joining != nil {
@@ -308,7 +350,10 @@ func Leave() error {
 		return errors.New("not started")
 	}
 	err := node.Leave()
-	cancel()
+	if cancel != nil {
+		cancel()
+		cancel = nil
+	}
 	node = nil
 	return err
 }
@@ -317,6 +362,14 @@ func Leave() error {
 // (addr is "ip:port", the PQ port is 8443) and reports the handshake as JSON:
 // {"pq":true,"handshake":"...","server_says":"..."}.
 func PQCheckJSON(addr string) (string, error) {
+	if addr == "" || strings.TrimSpace(addr) != addr || len(addr) > 261 {
+		return "", errors.New("vpqn: invalid address")
+	}
+	for i := 0; i < len(addr); i++ {
+		if addr[i] < 0x20 || addr[i] == 0x7f {
+			return "", errors.New("vpqn: control character in address")
+		}
+	}
 	n, err := get()
 	if err != nil {
 		return "", err
@@ -345,7 +398,10 @@ func Stop() {
 	}
 	if node != nil {
 		node.Close()
-		cancel()
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
 		node = nil
 	}
 }

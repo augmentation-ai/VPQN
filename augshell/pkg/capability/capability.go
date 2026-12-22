@@ -85,12 +85,43 @@ type Token struct {
 }
 
 // Mint signs a new capability token using issuerPriv.
+func hasControlChar(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func isHexLower(s string, n int) bool {
+	if len(s) != n {
+		return false
+	}
+	for i := 0; i < n; i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func isHexLower32(s string) bool {
+	return isHexLower(s, 32)
+}
+
 func Mint(issuerPriv ed25519.PrivateKey, principal, nodeID, targetNodeID string, scopes []string, now time.Time, ttl time.Duration) (Token, error) {
 	if len(issuerPriv) != ed25519.PrivateKeySize {
 		return Token{}, errors.New("capability: invalid issuer private key")
 	}
-	if strings.TrimSpace(principal) == "" || strings.TrimSpace(nodeID) == "" || strings.TrimSpace(targetNodeID) == "" {
-		return Token{}, errors.New("capability: principal, node_id, and target_node_id are required")
+	if principal == "" || strings.TrimSpace(principal) != principal ||
+		nodeID == "" || strings.TrimSpace(nodeID) != nodeID ||
+		targetNodeID == "" || strings.TrimSpace(targetNodeID) != targetNodeID {
+		return Token{}, errors.New("capability: principal, node_id, and target_node_id are required without outer whitespace")
+	}
+	if hasControlChar(principal) || hasControlChar(nodeID) || hasControlChar(targetNodeID) {
+		return Token{}, errors.New("capability: control character in token identity field")
 	}
 	if ttl <= 0 || ttl > MaxTokenTTL {
 		return Token{}, fmt.Errorf("%w: got %v", ErrTokenBadTTL, ttl)
@@ -146,23 +177,47 @@ func (t Token) Verify(issuerPub ed25519.PublicKey, now time.Time, callerNodeID, 
 	if len(t.Scopes) == 0 {
 		return ErrEmptyScopes
 	}
+	if len(t.Scopes) > len(knownScopes) {
+		return ErrBadSignature
+	}
+	seenScopes := make(map[string]struct{}, len(t.Scopes))
 	for _, s := range t.Scopes {
 		if !IsValidScope(s) {
 			return fmt.Errorf("%w: %q", ErrUnknownScope, s)
 		}
+		if _, dup := seenScopes[s]; dup {
+			return ErrBadSignature
+		}
+		seenScopes[s] = struct{}{}
 	}
-	if t.ExpiresAtUnix <= t.IssuedAtUnix || time.Duration(t.ExpiresAtUnix-t.IssuedAtUnix)*time.Second > MaxTokenTTL {
+	if t.IssuedAtUnix <= 0 || t.ExpiresAtUnix <= t.IssuedAtUnix {
+		return ErrTokenBadTTL
+	}
+	// Overflow-free TTL check in seconds (avoids int64/time.Duration wrap-around).
+	if uint64(t.ExpiresAtUnix)-uint64(t.IssuedAtUnix) > uint64(MaxTokenTTL/time.Second) {
 		return ErrTokenBadTTL
 	}
 	nowUnix := now.UTC().Unix()
-	if nowUnix > t.ExpiresAtUnix || nowUnix < t.IssuedAtUnix-30 {
+	if nowUnix > t.ExpiresAtUnix || (t.IssuedAtUnix > 30 && nowUnix < t.IssuedAtUnix-30) {
 		return ErrTokenExpired
+	}
+	if t.TokenID == "" || strings.TrimSpace(t.TokenID) != t.TokenID ||
+		t.Principal == "" || strings.TrimSpace(t.Principal) != t.Principal ||
+		t.NodeID == "" || strings.TrimSpace(t.NodeID) != t.NodeID ||
+		t.TargetNodeID == "" || strings.TrimSpace(t.TargetNodeID) != t.TargetNodeID {
+		return ErrBadSignature
+	}
+	if hasControlChar(t.TokenID) || hasControlChar(t.Principal) || hasControlChar(t.NodeID) || hasControlChar(t.TargetNodeID) || !isHexLower32(t.NonceHex) {
+		return ErrBadSignature
 	}
 	if callerNodeID != "" && t.NodeID != callerNodeID {
 		return fmt.Errorf("%w: token=%q peer=%q", ErrNodeMismatch, t.NodeID, callerNodeID)
 	}
 	if targetNodeID != "" && t.TargetNodeID != targetNodeID {
 		return fmt.Errorf("%w: token=%q target=%q", ErrTargetMismatch, t.TargetNodeID, targetNodeID)
+	}
+	if !isHexLower(t.SignatureHex, ed25519.SignatureSize*2) {
+		return ErrBadSignature
 	}
 	sig, err := hex.DecodeString(t.SignatureHex)
 	if err != nil || len(sig) != ed25519.SignatureSize {

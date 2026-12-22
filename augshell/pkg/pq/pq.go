@@ -61,6 +61,9 @@ func GenerateHybridKeyPair() (*HybridKeyPair, error) {
 
 // PublicBundle exports the public encapsulation key and X25519 public bytes.
 func (k *HybridKeyPair) PublicBundle(nodeID string) (HybridPublicBundle, error) {
+	if k == nil || k.MLKEM == nil || k.X25519 == nil {
+		return HybridPublicBundle{}, errors.New("pq: hybrid key pair is nil or incomplete")
+	}
 	if err := cert.ValidateNodeID(nodeID); err != nil {
 		return HybridPublicBundle{}, err
 	}
@@ -108,6 +111,9 @@ func Encapsulate(initiatorNodeID string, responder HybridPublicBundle) (sharedKe
 // Decapsulate completes hybrid ML-KEM-768 + X25519 key agreement on the responder side.
 func (k *HybridKeyPair) Decapsulate(responderNodeID string, ct HybridCiphertext) ([32]byte, error) {
 	var zero [32]byte
+	if k == nil || k.MLKEM == nil || k.X25519 == nil {
+		return zero, errors.New("pq: hybrid key pair is nil or incomplete")
+	}
 	if err := cert.ValidateNodeID(responderNodeID); err != nil {
 		return zero, err
 	}
@@ -162,9 +168,15 @@ func ServerTLSConfig(ca *cert.CA, rot cert.CertProvider) *tls.Config {
 		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
 		ClientAuth:       tls.RequireAnyClientCert,
 		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			if rot == nil {
+				return nil, ErrPeerCertMissing
+			}
 			return rot.GetCertificate()
 		},
 		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+			if ca == nil {
+				return errors.New("pq: CA is required")
+			}
 			if len(rawCerts) == 0 {
 				return ErrPeerCertMissing
 			}
@@ -173,6 +185,19 @@ func ServerTLSConfig(ca *cert.CA, rot cert.CertProvider) *tls.Config {
 				return err
 			}
 			_, err = ca.VerifyLeaf(leaf, "")
+			return err
+		},
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			if ca == nil {
+				return errors.New("pq: CA is required")
+			}
+			if cs.Version != tls.VersionTLS13 || cs.CurveID != tls.X25519MLKEM768 {
+				return fmt.Errorf("%w: version=0x%x curve=%v", ErrNonPQHandshake, cs.Version, cs.CurveID)
+			}
+			if len(cs.PeerCertificates) == 0 || cs.PeerCertificates[0] == nil {
+				return ErrPeerCertMissing
+			}
+			_, err := ca.VerifyLeaf(cs.PeerCertificates[0], "")
 			return err
 		},
 	}
@@ -187,9 +212,15 @@ func ClientTLSConfig(ca *cert.CA, rot cert.CertProvider, expectedServerNodeID st
 		CurvePreferences:   []tls.CurveID{tls.X25519MLKEM768},
 		InsecureSkipVerify: true, // Custom VerifyPeerCertificate enforces CA + SAN + expiry + revocation.
 		GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+			if rot == nil {
+				return nil, ErrPeerCertMissing
+			}
 			return rot.GetCertificate()
 		},
 		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+			if ca == nil {
+				return errors.New("pq: CA is required")
+			}
 			if len(rawCerts) == 0 {
 				return ErrPeerCertMissing
 			}
@@ -200,16 +231,37 @@ func ClientTLSConfig(ca *cert.CA, rot cert.CertProvider, expectedServerNodeID st
 			_, err = ca.VerifyLeaf(leaf, expectedServerNodeID)
 			return err
 		},
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			if ca == nil {
+				return errors.New("pq: CA is required")
+			}
+			if cs.Version != tls.VersionTLS13 || cs.CurveID != tls.X25519MLKEM768 {
+				return fmt.Errorf("%w: version=0x%x curve=%v", ErrNonPQHandshake, cs.Version, cs.CurveID)
+			}
+			if len(cs.PeerCertificates) == 0 || cs.PeerCertificates[0] == nil {
+				return ErrPeerCertMissing
+			}
+			_, err := ca.VerifyLeaf(cs.PeerCertificates[0], expectedServerNodeID)
+			return err
+		},
 	}
 }
 
 // VerifyConnectionPQ verifies that a completed TLS connection negotiated X25519MLKEM768
 // and returns the authenticated peer node ID.
 func VerifyConnectionPQ(cs tls.ConnectionState, ca *cert.CA, expectedPeerNodeID string) (string, error) {
-	if cs.Version != tls.VersionTLS13 || cs.CurveID != tls.X25519MLKEM768 {
-		return "", fmt.Errorf("%w: version=0x%x curve=%v", ErrNonPQHandshake, cs.Version, cs.CurveID)
+	if ca == nil {
+		return "", errors.New("pq: CA is required")
 	}
-	if len(cs.PeerCertificates) == 0 {
+	if expectedPeerNodeID != "" {
+		if err := cert.ValidateNodeID(expectedPeerNodeID); err != nil {
+			return "", err
+		}
+	}
+	if !cs.HandshakeComplete || cs.Version != tls.VersionTLS13 || cs.CurveID != tls.X25519MLKEM768 {
+		return "", fmt.Errorf("%w: complete=%v version=0x%x curve=%v", ErrNonPQHandshake, cs.HandshakeComplete, cs.Version, cs.CurveID)
+	}
+	if len(cs.PeerCertificates) == 0 || cs.PeerCertificates[0] == nil {
 		return "", ErrPeerCertMissing
 	}
 	return ca.VerifyLeaf(cs.PeerCertificates[0], expectedPeerNodeID)

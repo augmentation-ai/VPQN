@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
+	"strings"
 	"time"
 
 	"tailscale.com/ipn"
@@ -120,6 +122,12 @@ func HealthOf(st *ipnstate.Status) Health {
 
 // Health returns the current connection health.
 func (n *Node) Health(ctx context.Context) (Health, error) {
+	if n == nil || n.lc == nil {
+		return Health{Why: "node not initialized"}, errors.New("vpqn: node not initialized")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	st, err := n.lc.Status(ctx)
 	if err != nil {
 		return Health{Why: err.Error()}, err
@@ -140,6 +148,12 @@ func (n *Node) Health(ctx context.Context) (Health, error) {
 // calls it on its own when the node looks stuck. It never re-enrols and never
 // touches keys.
 func (n *Node) Heal(ctx context.Context, reason string) error {
+	if n == nil || n.lc == nil {
+		return errors.New("vpqn: node not initialized")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	err := errors.Join(n.lc.DebugAction(ctx, "rebind"), n.lc.DebugAction(ctx, "restun"))
 	n.mu.Lock()
 	n.heals++
@@ -165,6 +179,9 @@ type healPolicy struct {
 }
 
 func (p *healPolicy) observe(healthy bool, now time.Time) bool {
+	if p == nil {
+		return false
+	}
 	if healthy {
 		p.bad, p.wait, p.healed = 0, 0, false
 		return false
@@ -174,22 +191,59 @@ func (p *healPolicy) observe(healthy bool, now time.Time) bool {
 		return false
 	}
 	if p.wait == 0 {
-		p.wait = p.base
+		base := p.base
+		if base <= 0 {
+			base = time.Second
+		}
+		p.wait = base
+	}
+	if p.max > 0 && p.wait > p.max {
+		p.wait = p.max
+	}
+	if p.healed && now.Before(p.last) {
+		p.last = now
+		return false
 	}
 	if p.healed && now.Sub(p.last) < p.wait {
 		return false
 	}
 	if p.healed {
-		p.wait = min(p.wait*2, p.max)
+		maxWait := p.max
+		if maxWait <= 0 {
+			maxWait = p.wait
+		}
+		if p.wait >= maxWait/2 {
+			p.wait = maxWait
+		} else {
+			p.wait *= 2
+		}
 	}
 	p.last, p.healed = now, true
 	return true
 }
 
+// wakeThreshold returns 3*every clamped at math.MaxInt64 to prevent duration overflow.
+func wakeThreshold(every time.Duration) time.Duration {
+	if every <= 0 {
+		return 0
+	}
+	if every > math.MaxInt64/3 {
+		return math.MaxInt64
+	}
+	return 3 * every
+}
+
 // supervise keeps the connection up: it heals when the node is stuck, and
 // right after a wake from sleep (a tick that arrives far too late).
 func (n *Node) supervise(ctx context.Context) {
+	if n == nil || n.cfg.SuperviseEvery <= 0 {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	every := n.cfg.SuperviseEvery
+	threshold := wakeThreshold(every)
 	t := time.NewTicker(every)
 	defer t.Stop()
 	p := &healPolicy{base: 10 * time.Second, max: 5 * time.Minute}
@@ -199,7 +253,7 @@ func (n *Node) supervise(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case now := <-t.C:
-			if gap := now.Sub(prev); gap > 3*every {
+			if gap := now.Sub(prev); gap > threshold {
 				n.Heal(ctx, fmt.Sprintf("wake: %s without a check", gap.Round(time.Second)))
 			}
 			prev = now
@@ -223,13 +277,22 @@ type ExitNode struct {
 // ExitNodes lists the exit nodes the network offers this node. Using one is
 // off by default; the user picks it.
 func (n *Node) ExitNodes(ctx context.Context) ([]ExitNode, error) {
+	if n == nil || n.lc == nil {
+		return nil, errors.New("vpqn: node not initialized")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	st, err := n.lc.Status(ctx)
 	if err != nil {
 		return nil, err
 	}
 	out := []ExitNode{}
+	if st == nil {
+		return out, nil
+	}
 	for _, p := range st.Peer {
-		if !p.ExitNodeOption {
+		if p == nil || !p.ExitNodeOption {
 			continue
 		}
 		out = append(out, ExitNode{ID: string(p.ID), Name: shortName(p), Online: p.Online,
@@ -243,6 +306,22 @@ func (n *Node) ExitNodes(ctx context.Context) ([]ExitNode, error) {
 // the given id or name; "" turns it off. Only nodes the network offers as exit
 // nodes are accepted.
 func (n *Node) SetExitNode(ctx context.Context, idOrName string) (string, error) {
+	if idOrName != "" {
+		if len(idOrName) > 255 || strings.TrimSpace(idOrName) != idOrName {
+			return "", errors.New("vpqn: invalid exit node identifier")
+		}
+		for i := 0; i < len(idOrName); i++ {
+			if idOrName[i] < 0x20 || idOrName[i] == 0x7f {
+				return "", errors.New("vpqn: invalid exit node identifier")
+			}
+		}
+	}
+	if n == nil || n.lc == nil {
+		return "", errors.New("vpqn: node not initialized")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var id tailcfg.StableNodeID
 	name := ""
 	if idOrName != "" {
@@ -278,6 +357,9 @@ func (n *Node) SetExitNode(ctx context.Context, idOrName string) (string, error)
 // Proxy starts (once) a loopback SOCKS5 proxy whose traffic goes over the
 // network, through the exit node when one is picked. Off until asked for.
 func (n *Node) Proxy() (addr, user, pass string, err error) {
+	if n == nil || n.srv == nil {
+		return "", "", "", errors.New("vpqn: node not initialized")
+	}
 	addr, pass, _, err = n.srv.Loopback()
 	if err == nil {
 		n.mu.Lock()
@@ -292,6 +374,9 @@ func (n *Node) Proxy() (addr, user, pass string, err error) {
 }
 
 func shortName(p *ipnstate.PeerStatus) string {
+	if p == nil {
+		return ""
+	}
 	if p.HostName != "" {
 		return p.HostName
 	}

@@ -21,6 +21,9 @@ type writeDeadliner interface{ SetWriteDeadline(time.Time) error }
 // stalled peer can block CloseWrite (a TLS close_notify is a write); an unbounded wait there kept the whole bridge,
 // and the server's Close, alive forever.
 func halfClose(c any, grace time.Duration) {
+	if grace < 0 {
+		grace = DrainGrace
+	}
 	cw, ok := c.(closeWriter)
 	if !ok {
 		return
@@ -51,6 +54,12 @@ func Bridge(a, b io.ReadWriteCloser, grace time.Duration) {
 // closeBounded closes c without ever waiting longer than grace: a write deadline is set first (so a TLS close_notify
 // to a stalled peer gives up) and Close runs in its own goroutine.
 func closeBounded(c io.Closer, grace time.Duration) {
+	if c == nil {
+		return
+	}
+	if grace < 0 {
+		grace = DrainGrace
+	}
 	if wd, ok := c.(writeDeadliner); ok {
 		_ = wd.SetWriteDeadline(time.Now().Add(grace))
 	}
@@ -72,6 +81,21 @@ func closeBounded(c io.Closer, grace time.Duration) {
 // 3*grace after ctx ends or the copies stall: up to grace for the second copy to drain, up to grace for the closes,
 // up to grace for the final wait.
 func BridgeContext(ctx context.Context, a, b io.ReadWriteCloser, grace time.Duration) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if a == nil || b == nil {
+		if a != nil {
+			closeBounded(a, DrainGrace)
+		}
+		if b != nil {
+			closeBounded(b, DrainGrace)
+		}
+		return
+	}
+	if grace < 0 {
+		grace = DrainGrace
+	}
 	closeAll := func() {
 		var wg sync.WaitGroup
 		wg.Add(2)

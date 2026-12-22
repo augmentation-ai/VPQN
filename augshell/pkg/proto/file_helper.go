@@ -6,11 +6,20 @@ package proto
 import (
 	"errors"
 	"os"
+	"strings"
 	"syscall"
 )
 
 func openReadOnly(path string) (*os.File, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if strings.TrimSpace(path) == "" {
+		return nil, errors.New("proto: source path is empty")
+	}
+	for i := 0; i < len(path); i++ {
+		if path[i] < 0x20 || path[i] == 0x7f {
+			return nil, errors.New("proto: source path contains control character")
+		}
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -22,6 +31,10 @@ func openReadOnly(path string) (*os.File, error) {
 	if !fi.Mode().IsRegular() {
 		_ = f.Close()
 		return nil, errors.New("proto: source path is not a regular file")
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
+		_ = f.Close()
+		return nil, errors.New("proto: source path must not be hardlinked")
 	}
 	return f, nil
 }

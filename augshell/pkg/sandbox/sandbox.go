@@ -10,9 +10,11 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,6 +26,7 @@ import (
 const (
 	DefaultMaxReadBytes   int64 = 8 * 1024 * 1024
 	DefaultMaxOutputBytes int   = 256 * 1024
+	MaxOutputBytes        int   = 16 * 1024 * 1024
 	DefaultExecTimeout          = 5 * time.Second
 	MaxExecTimeout              = 30 * time.Second
 	MaxArgs                     = 32
@@ -44,7 +47,7 @@ var (
 // ValidateRelativePath rejects absolute paths, NUL bytes, control chars,
 // and any lexical traversal outside root.
 func ValidateRelativePath(rel string) (string, error) {
-	if rel == "" {
+	if rel == "" || len(rel) > 4096 || strings.TrimSpace(rel) != rel {
 		return "", ErrPathEscape
 	}
 	for i := 0; i < len(rel); i++ {
@@ -53,7 +56,7 @@ func ValidateRelativePath(rel string) (string, error) {
 			return "", ErrPathEscape
 		}
 	}
-	if filepath.IsAbs(rel) || strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, "\\") {
+	if filepath.IsAbs(rel) || strings.HasPrefix(rel, "/") || strings.HasSuffix(rel, "/") || strings.ContainsRune(rel, '\\') {
 		return "", ErrPathEscape
 	}
 	cleaned := filepath.Clean(rel)
@@ -65,8 +68,13 @@ func ValidateRelativePath(rel string) (string, error) {
 
 // ValidateRootDir checks that dir is an existing, non-symlink directory.
 func ValidateRootDir(dir string) (string, error) {
-	if dir == "" {
+	if dir == "" || strings.TrimSpace(dir) != dir {
 		return "", ErrPathEscape
+	}
+	for i := 0; i < len(dir); i++ {
+		if dir[i] < 0x20 || dir[i] == 0x7f {
+			return "", ErrPathEscape
+		}
 	}
 	fi, err := os.Lstat(dir)
 	if err != nil {
@@ -102,7 +110,12 @@ func OpenConfinedFS(dir string) (*ConfinedFS, error) {
 }
 
 // RootDir returns the absolute root path.
-func (c *ConfinedFS) RootDir() string { return c.rootDir }
+func (c *ConfinedFS) RootDir() string {
+	if c == nil {
+		return ""
+	}
+	return c.rootDir
+}
 
 // Close releases the underlying os.Root file descriptor.
 func (c *ConfinedFS) Close() error {
@@ -113,6 +126,9 @@ func (c *ConfinedFS) Close() error {
 }
 
 func (c *ConfinedFS) rejectSymlinkComponents(cleaned string) error {
+	if c == nil || c.root == nil {
+		return errors.New("sandbox: confined fs is nil or closed")
+	}
 	parts := strings.Split(filepath.ToSlash(cleaned), "/")
 	cur := ""
 	for _, p := range parts {
@@ -149,8 +165,14 @@ func checkSingleLink(fi os.FileInfo) error {
 // symlinks, hardlinks (nlink != 1), directories, FIFOs, devices, traversal,
 // and files larger than maxBytes.
 func (c *ConfinedFS) ReadFile(rel string, maxBytes int64) ([]byte, error) {
+	if c == nil || c.root == nil {
+		return nil, errors.New("sandbox: confined fs is nil or closed")
+	}
 	if maxBytes <= 0 {
 		maxBytes = DefaultMaxReadBytes
+	}
+	if maxBytes == math.MaxInt64 {
+		maxBytes = math.MaxInt64 - 1
 	}
 	cleaned, err := ValidateRelativePath(rel)
 	if err != nil {
@@ -175,7 +197,7 @@ func (c *ConfinedFS) ReadFile(rel string, maxBytes int64) ([]byte, error) {
 	if fi.Size() > maxBytes {
 		return nil, fmt.Errorf("%w: %d > %d", ErrFileTooLarge, fi.Size(), maxBytes)
 	}
-	f, err := c.root.OpenFile(cleaned, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := c.root.OpenFile(cleaned, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -203,8 +225,14 @@ func (c *ConfinedFS) ReadFile(rel string, maxBytes int64) ([]byte, error) {
 // WriteFileAtomic writes data atomically inside the confined root with strict
 // symlink refusal across every parent component and the destination itself.
 func (c *ConfinedFS) WriteFileAtomic(rel string, data []byte, perm os.FileMode) error {
+	if c == nil || c.root == nil {
+		return errors.New("sandbox: confined fs is nil or closed")
+	}
 	if perm == 0 {
 		perm = 0o600
+	}
+	if perm&0o7000 != 0 || perm&^os.ModePerm != 0 {
+		return fmt.Errorf("sandbox: special permission bits refused: %#o", perm)
 	}
 	cleaned, err := ValidateRelativePath(rel)
 	if err != nil {
@@ -253,7 +281,11 @@ func (c *ConfinedFS) WriteFileAtomic(rel string, data []byte, perm os.FileMode) 
 		return err
 	}
 
-	tmpRel := filepath.Join(parent, fmt.Sprintf(".augshell-tmp-%d-%d", os.Getpid(), time.Now().UnixNano()))
+	var rnd [16]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		return err
+	}
+	tmpRel := filepath.Join(parent, fmt.Sprintf(".augshell-tmp-%d-%x", os.Getpid(), rnd))
 	tmpRel = filepath.Clean(tmpRel)
 	f, err := c.root.OpenFile(tmpRel, os.O_CREATE|os.O_EXCL|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
@@ -341,6 +373,19 @@ func ValidateReadonlyArgv(argv []string) error {
 		if len(argv) < 2 || !systemctlReadonlySubcommands[argv[1]] {
 			return fmt.Errorf("%w: systemctl only permits status/is-active/is-enabled/list-units", ErrCommandRefused)
 		}
+		for _, a := range argv[2:] {
+			flag := a
+			if eq := strings.IndexByte(a, '='); eq >= 0 {
+				flag = a[:eq]
+			}
+			if flag == "--root" || flag == "--roo" ||
+				flag == "--host" || flag == "--hos" || flag == "--ho" ||
+				flag == "--machine" || flag == "--machin" || flag == "--machi" ||
+				flag == "--mach" || flag == "--mac" || flag == "--ma" ||
+				strings.HasPrefix(a, "-H") || strings.HasPrefix(a, "-M") {
+				return fmt.Errorf("%w: systemctl flag %q refused in readonly scope", ErrCommandRefused, a)
+			}
+		}
 	}
 	for _, a := range argv[1:] {
 		if strings.ContainsAny(a, ";|&`$<>") {
@@ -374,6 +419,15 @@ type boundedBuffer struct {
 }
 
 func (b *boundedBuffer) Write(p []byte) (int, error) {
+	if b == nil {
+		return 0, errors.New("sandbox: bounded buffer is nil")
+	}
+	if b.limit <= 0 {
+		if len(p) > 0 {
+			b.truncated = true
+		}
+		return len(p), nil
+	}
 	rem := b.limit - b.buf.Len()
 	if rem > 0 {
 		if len(p) <= rem {
@@ -417,6 +471,12 @@ func (s *ExecSandbox) RunPrivileged(ctx context.Context, argv []string) (ExecRes
 }
 
 func (s *ExecSandbox) runDirect(ctx context.Context, argv []string) (ExecResult, error) {
+	if s == nil {
+		return ExecResult{}, errors.New("sandbox: exec sandbox is nil")
+	}
+	if ctx == nil {
+		return ExecResult{}, errors.New("sandbox: nil context")
+	}
 	timeout := s.Timeout
 	if timeout == 0 {
 		timeout = DefaultExecTimeout
@@ -427,6 +487,9 @@ func (s *ExecSandbox) runDirect(ctx context.Context, argv []string) (ExecResult,
 	maxOut := s.MaxOutputBytes
 	if maxOut <= 0 {
 		maxOut = DefaultMaxOutputBytes
+	}
+	if maxOut > MaxOutputBytes {
+		return ExecResult{}, fmt.Errorf("sandbox: MaxOutputBytes %d exceeds max %d", maxOut, MaxOutputBytes)
 	}
 	workDir := s.WorkDir
 	if workDir != "" {

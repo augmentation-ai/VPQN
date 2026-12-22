@@ -18,6 +18,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -36,6 +37,9 @@ import (
 const version = "0.2.0"
 
 func usage(w io.Writer) {
+	if w == nil {
+		return
+	}
 	fmt.Fprintln(w, "augshelld - AugShell Phase 5 PQ-mTLS Daemon (AGPL-3.0-or-later)")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Usage:")
@@ -57,12 +61,28 @@ func parseEd25519PubHex(spec string) (ed25519.PublicKey, error) {
 }
 
 func validateLoopbackADBTarget(addr string) error {
+	for i := 0; i < len(addr); i++ {
+		if addr[i] < 0x20 || addr[i] == 0x7f {
+			return fmt.Errorf("control character in --adb-target %q", addr)
+		}
+	}
+	if strings.TrimSpace(addr) != addr || addr == "" {
+		return fmt.Errorf("invalid --adb-target %q", addr)
+	}
 	host, portStr, err := net.SplitHostPort(addr)
 	if err != nil {
 		return fmt.Errorf("invalid --adb-target %q: %w", addr, err)
 	}
 	if !netaddr.IsStrictLoopbackHost(host) {
 		return fmt.Errorf("non-loopback --adb-target %q refused (127.0.0.1 or ::1 only)", addr)
+	}
+	if portStr == "" {
+		return fmt.Errorf("forbidden --adb-target port %q (22 and 5555 refused)", portStr)
+	}
+	for i := 0; i < len(portStr); i++ {
+		if portStr[i] < '0' || portStr[i] > '9' {
+			return fmt.Errorf("forbidden --adb-target port %q (22 and 5555 refused)", portStr)
+		}
 	}
 	port, err := strconv.Atoi(portStr)
 	if err != nil || port <= 0 || port > 65535 || port == 22 || port == 5555 {
@@ -71,7 +91,28 @@ func validateLoopbackADBTarget(addr string) error {
 	return nil
 }
 
+func validateServePathFlag(name, val string) error {
+	if len(val) > 4096 {
+		return fmt.Errorf("%s exceeds 4096 byte limit", name)
+	}
+	if strings.TrimSpace(val) != val {
+		return fmt.Errorf("%s must not have outer whitespace", name)
+	}
+	for i := 0; i < len(val); i++ {
+		if val[i] < 0x20 || val[i] == 0x7f {
+			return fmt.Errorf("%s contains control character", name)
+		}
+	}
+	return nil
+}
+
 func runServe(args []string, stdout, stderr io.Writer, stopCh <-chan os.Signal) int {
+	if stdout == nil {
+		stdout = io.Discard
+	}
+	if stderr == nil {
+		stderr = io.Discard
+	}
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	listen := fs.String("listen", "127.0.0.1:8443", "PQ-mTLS listen address (never port 22 or 5555)")
@@ -96,6 +137,29 @@ func runServe(args []string, stdout, stderr io.Writer, stopCh <-chan os.Signal) 
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	for _, pf := range []struct{ name, val string }{
+		{"--sandbox-root", *sandboxRoot},
+		{"--transfer-root", *transferRoot},
+		{"--audit-log", *auditLog},
+		{"--fleet-policy", *fleetPolicyPath},
+		{"--vault-unix", *vaultUnix},
+		{"--vault-url", *vaultURL},
+		{"--vault-token-file", *vaultTokenFile},
+		{"--ca-cert", *caCertPath},
+		{"--cert", *certPath},
+		{"--key", *keyPath},
+	} {
+		if pf.val != "" {
+			if err := validateServePathFlag(pf.name, pf.val); err != nil {
+				fmt.Fprintf(stderr, "REFUSED: %v\n", err)
+				return 2
+			}
+		}
+	}
+	if len(*bioKeyID) > 128 {
+		fmt.Fprintln(stderr, "REFUSED: --bio-key-id exceeds 128 byte limit")
+		return 2
+	}
 	if err := proto.ValidateListenAddr(*listen); err != nil {
 		fmt.Fprintf(stderr, "REFUSED: %v\n", err)
 		return 1
@@ -111,6 +175,24 @@ func runServe(args []string, stdout, stderr io.Writer, stopCh <-chan os.Signal) 
 	if *adbTarget != "" {
 		if err := validateLoopbackADBTarget(*adbTarget); err != nil {
 			fmt.Fprintf(stderr, "ADB_TARGET_REFUSED: %v\n", err)
+			return 1
+		}
+	}
+	if *bioKeyID != "" {
+		if strings.TrimSpace(*bioKeyID) == "" || strings.ContainsAny(*bioKeyID, "\x00\r\n\t ") {
+			fmt.Fprintln(stderr, "REFUSED: --bio-key-id must not be blank or contain whitespace/control characters")
+			return 2
+		}
+		for i := 0; i < len(*bioKeyID); i++ {
+			if (*bioKeyID)[i] < 0x20 || (*bioKeyID)[i] == 0x7f {
+				fmt.Fprintln(stderr, "REFUSED: --bio-key-id must not be blank or contain whitespace/control characters")
+				return 2
+			}
+		}
+	}
+	if *transferRoot != "" {
+		if _, err := sandbox.ValidateRootDir(*transferRoot); err != nil {
+			fmt.Fprintf(stderr, "TRANSFER_ROOT_REFUSED: %v\n", err)
 			return 1
 		}
 	}
@@ -348,6 +430,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func runWithStop(args []string, stdout, stderr io.Writer, stopCh <-chan os.Signal) int {
+	if stdout == nil {
+		stdout = io.Discard
+	}
+	if stderr == nil {
+		stderr = io.Discard
+	}
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		usage(stdout)
 		return 0

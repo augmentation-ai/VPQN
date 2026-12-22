@@ -4,6 +4,7 @@ package vpqn
 
 import (
 	"context"
+	"math"
 	"net/netip"
 	"sort"
 	"strings"
@@ -68,6 +69,9 @@ func Devices(ctx context.Context, st *ipnstate.Status, p Pinger) []Device {
 	if st == nil {
 		return out
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if st.Self != nil {
 		d := fromPeer(st, st.Self)
 		d.Kind, d.Path, d.Reachable = "self", "self", true
@@ -92,18 +96,24 @@ func Devices(ctx context.Context, st *ipnstate.Status, p Pinger) []Device {
 		default:
 			d.Path = "idle"
 		}
-		if p != nil && ps.Online && len(ps.TailscaleIPs) > 0 {
+		if p != nil && ps.Online && len(ps.TailscaleIPs) > 0 && ps.TailscaleIPs[0].IsValid() {
 			pctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 			r, err := p.Ping(pctx, ps.TailscaleIPs[0], tailcfg.PingDisco)
 			cancel()
 			switch {
 			case err != nil:
 				d.ProbeError = err.Error()
+			case r == nil:
+				d.ProbeError = "empty ping result"
 			case r.Err != "":
 				d.ProbeError = r.Err
 			default:
 				d.Reachable = true
-				d.LatencyMS = r.LatencySeconds * 1000
+				latMS := r.LatencySeconds * 1000
+				if math.IsNaN(latMS) || math.IsInf(latMS, 0) || latMS < 0 {
+					latMS = 0
+				}
+				d.LatencyMS = latMS
 				if d.Encryption == "no-session" {
 					// A disco ping measures the path but never creates a
 					// WireGuard session; a TSMP ping goes through WireGuard, so
@@ -135,6 +145,9 @@ func Devices(ctx context.Context, st *ipnstate.Status, p Pinger) []Device {
 }
 
 func fromPeer(st *ipnstate.Status, ps *ipnstate.PeerStatus) Device {
+	if ps == nil {
+		return Device{}
+	}
 	d := Device{
 		Name:      ps.HostName,
 		DNSName:   strings.TrimSuffix(ps.DNSName, "."),
@@ -153,17 +166,21 @@ func fromPeer(st *ipnstate.Status, ps *ipnstate.PeerStatus) Device {
 		d.LastSeen = &t
 	}
 	for _, ip := range ps.TailscaleIPs {
-		d.IPs = append(d.IPs, ip.String())
+		if ip.IsValid() {
+			d.IPs = append(d.IPs, ip.String())
+		}
 	}
 	if ps.Tags != nil {
 		d.Tags = ps.Tags.AsSlice()
 	}
 	if ps.PrimaryRoutes != nil {
 		for _, r := range ps.PrimaryRoutes.All() {
-			d.Routes = append(d.Routes, r.String())
+			if r.IsValid() {
+				d.Routes = append(d.Routes, r.String())
+			}
 		}
 	}
-	if len(d.Tags) == 0 {
+	if len(d.Tags) == 0 && st != nil {
 		if u, ok := st.User[ps.UserID]; ok {
 			d.Owner = u.LoginName
 		}

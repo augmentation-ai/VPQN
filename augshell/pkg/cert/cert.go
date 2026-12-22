@@ -64,20 +64,35 @@ func NodeURI(nodeID string) (*url.URL, error) {
 	}, nil
 }
 
-// ExtractNodeID extracts the VPQN/AugNet node identity from a leaf certificate.
+// ExtractNodeID extracts the single canonical VPQN/AugNet node identity from a leaf certificate.
+// Multiple spiffe://vpqn.local/node/ SAN URIs are refused as ambiguous.
 func ExtractNodeID(leaf *x509.Certificate) (string, error) {
 	if leaf == nil {
 		return "", ErrMissingNodeID
 	}
+	var found string
 	for _, u := range leaf.URIs {
+		if u == nil {
+			continue
+		}
 		if u.Scheme == NodeURIScheme && u.Host == NodeURIHost && strings.HasPrefix(u.Path, NodeURIPathPref) {
-			id := strings.TrimPrefix(u.Path, NodeURIPathPref)
-			if err := ValidateNodeID(id); err == nil {
-				return id, nil
+			if u.Opaque != "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Port() != "" {
+				return "", fmt.Errorf("%w: impure node SAN URI", ErrMissingNodeID)
 			}
+			id := strings.TrimPrefix(u.Path, NodeURIPathPref)
+			if err := ValidateNodeID(id); err != nil {
+				return "", fmt.Errorf("%w: invalid SAN node id", ErrMissingNodeID)
+			}
+			if found != "" {
+				return "", fmt.Errorf("%w: ambiguous multiple node SANs", ErrMissingNodeID)
+			}
+			found = id
 		}
 	}
-	return "", ErrMissingNodeID
+	if found == "" {
+		return "", ErrMissingNodeID
+	}
+	return found, nil
 }
 
 // CA is an ephemeral Ed25519 certificate authority (modeling augvaultd/coordinator CA).
@@ -97,6 +112,11 @@ func NewCA(commonName string, nowFn func() time.Time) (*CA, error) {
 	}
 	if strings.TrimSpace(commonName) == "" {
 		commonName = "augshell-coordinator-ca"
+	}
+	for i := 0; i < len(commonName); i++ {
+		if commonName[i] < 0x20 || commonName[i] == 0x7f {
+			return nil, errors.New("cert: control character in CA common name")
+		}
 	}
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -137,17 +157,54 @@ func NewCA(commonName string, nowFn func() time.Time) (*CA, error) {
 }
 
 // RootCert returns the CA root certificate.
-func (c *CA) RootCert() *x509.Certificate { return c.root }
+func (c *CA) RootCert() *x509.Certificate {
+	if c == nil {
+		return nil
+	}
+	return c.root
+}
 
 // Pool returns an x509.CertPool containing this CA root.
-func (c *CA) Pool() *x509.CertPool { return c.pool }
+func (c *CA) Pool() *x509.CertPool {
+	if c == nil {
+		return nil
+	}
+	return c.pool
+}
 
 // Now returns the CA's current UTC timestamp.
-func (c *CA) Now() time.Time { return c.nowFn().UTC() }
+func (c *CA) Now() time.Time {
+	if c == nil || c.nowFn == nil {
+		return time.Now().UTC()
+	}
+	return c.nowFn().UTC()
+}
+
+func validateMintScopes(scopes []string) error {
+	seen := make(map[string]struct{}, len(scopes))
+	for _, sc := range scopes {
+		if sc == "" || strings.TrimSpace(sc) != sc {
+			return errors.New("cert: scope must not be empty or have outer whitespace")
+		}
+		if len(sc) > 128 {
+			return errors.New("cert: scope exceeds 128 byte limit")
+		}
+		for i := 0; i < len(sc); i++ {
+			if sc[i] < 0x20 || sc[i] == 0x7f {
+				return errors.New("cert: control character in scope")
+			}
+		}
+		if _, dup := seen[sc]; dup {
+			return fmt.Errorf("cert: duplicate scope %q", sc)
+		}
+		seen[sc] = struct{}{}
+	}
+	return nil
+}
 
 // Mint issues a short-lived Ed25519 TLS certificate for nodeID with TTL strictly in [5m, 15m].
 func (c *CA) Mint(nodeID string, ttl time.Duration, scopes []string) (tls.Certificate, *x509.Certificate, error) {
-	if c.rootKey == nil || c.root == nil {
+	if c == nil || len(c.rootKey) != ed25519.PrivateKeySize || c.root == nil {
 		return tls.Certificate{}, nil, errors.New("cert: verify-only CA cannot mint certificates")
 	}
 	if ttl < MinTTL || ttl > MaxTTL {
@@ -165,13 +222,12 @@ func (c *CA) Mint(nodeID string, ttl time.Duration, scopes []string) (tls.Certif
 	if err != nil {
 		return tls.Certificate{}, nil, err
 	}
-	now := c.nowFn().UTC()
+	now := c.Now()
+	if err := validateMintScopes(scopes); err != nil {
+		return tls.Certificate{}, nil, err
+	}
 	uris := []*url.URL{nodeURI}
 	for _, sc := range scopes {
-		sc = strings.TrimSpace(sc)
-		if sc == "" {
-			continue
-		}
 		uris = append(uris, &url.URL{Scheme: "augshell-scope", Path: sc})
 	}
 	tmpl := &x509.Certificate{
@@ -202,17 +258,24 @@ func (c *CA) Mint(nodeID string, ttl time.Duration, scopes []string) (tls.Certif
 
 // Revoke marks a certificate serial revoked immediately.
 func (c *CA) Revoke(serial *big.Int) {
-	if serial == nil {
+	if c == nil || serial == nil {
 		return
 	}
 	c.mu.Lock()
-	c.revoked[serial.Text(16)] = c.nowFn().UTC()
+	if c.revoked == nil {
+		c.revoked = make(map[string]time.Time)
+	}
+	if c.nowFn == nil {
+		c.revoked[serial.Text(16)] = time.Now().UTC()
+	} else {
+		c.revoked[serial.Text(16)] = c.nowFn().UTC()
+	}
 	c.mu.Unlock()
 }
 
 // IsRevoked reports whether a serial has been revoked.
 func (c *CA) IsRevoked(serial *big.Int) bool {
-	if serial == nil {
+	if c == nil || serial == nil {
 		return true
 	}
 	c.mu.RLock()
@@ -223,8 +286,11 @@ func (c *CA) IsRevoked(serial *big.Int) bool {
 
 // VerifyLeaf validates signature chain, TTL ceiling, clock-skew bounds, expiry, revocation, and node SAN.
 func (c *CA) VerifyLeaf(leaf *x509.Certificate, expectedNodeID string) (string, error) {
-	if leaf == nil {
+	if c == nil || c.pool == nil || leaf == nil {
 		return "", ErrCertUntrusted
+	}
+	if leaf.IsCA {
+		return "", fmt.Errorf("%w: CA certificate cannot be used as peer leaf", ErrCertUntrusted)
 	}
 	if c.IsRevoked(leaf.SerialNumber) {
 		return "", ErrCertRevoked
@@ -233,7 +299,7 @@ func (c *CA) VerifyLeaf(leaf *x509.Certificate, expectedNodeID string) (string, 
 	if life < MinTTL || life > MaxTTL {
 		return "", fmt.Errorf("%w: cert lifetime %v", ErrTTLOutOfRange, life)
 	}
-	now := c.nowFn().UTC()
+	now := c.Now()
 	if now.Before(leaf.NotBefore.Add(-MaxClockSkew)) {
 		return "", fmt.Errorf("%w: now=%s notBefore=%s", ErrCertNotYet, now.Format(time.RFC3339), leaf.NotBefore.Format(time.RFC3339))
 	}
@@ -252,7 +318,7 @@ func (c *CA) VerifyLeaf(leaf *x509.Certificate, expectedNodeID string) (string, 
 	opts := x509.VerifyOptions{
 		Roots:       c.pool,
 		CurrentTime: verifyTime,
-		KeyUsages:   []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
+		KeyUsages:   []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
 	}
 	if _, err := leaf.Verify(opts); err != nil {
 		return "", fmt.Errorf("%w: %v", ErrCertUntrusted, err)
@@ -281,14 +347,19 @@ func (c *CA) ExportCertPEM() []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.root.Raw})
 }
 
+const maxCertPEMBytes = 1 << 20
+
 // LoadVerifyCA parses a PEM-encoded CA root certificate into a verify-only CA
 // (without the CA signing private key).
 func LoadVerifyCA(caCertPEM []byte, nowFn func() time.Time) (*CA, error) {
+	if len(caCertPEM) > maxCertPEMBytes {
+		return nil, errors.New("cert: CA certificate PEM exceeds size limit")
+	}
 	if nowFn == nil {
 		nowFn = time.Now
 	}
-	block, _ := pem.Decode(caCertPEM)
-	if block == nil || block.Type != "CERTIFICATE" {
+	block, rest := pem.Decode(caCertPEM)
+	if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) != 0 || strings.TrimSpace(string(rest)) != "" {
 		return nil, errors.New("cert: invalid CA certificate PEM")
 	}
 	root, err := x509.ParseCertificate(block.Bytes)
@@ -318,9 +389,20 @@ func NewStaticCertProvider(certPEM, keyPEM []byte, verifyCA *CA, expectedNodeID 
 	if verifyCA == nil {
 		return nil, errors.New("cert: verify CA required")
 	}
+	if expectedNodeID != "" {
+		if err := ValidateNodeID(expectedNodeID); err != nil {
+			return nil, err
+		}
+	}
+	if len(certPEM) > maxCertPEMBytes || len(keyPEM) > maxCertPEMBytes {
+		return nil, errors.New("cert: static PEM exceeds size limit")
+	}
 	pair, err := tls.X509KeyPair(certPEM, keyPEM)
 	if err != nil {
 		return nil, err
+	}
+	if len(pair.Certificate) == 0 {
+		return nil, ErrCertUntrusted
 	}
 	leaf, err := x509.ParseCertificate(pair.Certificate[0])
 	if err != nil {
@@ -335,6 +417,9 @@ func NewStaticCertProvider(certPEM, keyPEM []byte, verifyCA *CA, expectedNodeID 
 
 // GetCertificate returns the pre-loaded verified leaf certificate.
 func (s *StaticCertProvider) GetCertificate() (*tls.Certificate, error) {
+	if s == nil {
+		return nil, ErrCertUntrusted
+	}
 	c := s.cert
 	return &c, nil
 }
@@ -357,6 +442,12 @@ func NewAutoRotator(ca *CA, nodeID string, ttl, renewLead time.Duration, scopes 
 	if ca == nil {
 		return nil, errors.New("cert: nil CA")
 	}
+	if err := ValidateNodeID(nodeID); err != nil {
+		return nil, err
+	}
+	if ttl < MinTTL || ttl > MaxTTL {
+		return nil, fmt.Errorf("%w: got %v", ErrTTLOutOfRange, ttl)
+	}
 	if renewLead <= 0 || renewLead >= ttl {
 		renewLead = DefaultRenewBy
 		if renewLead >= ttl {
@@ -377,6 +468,9 @@ func NewAutoRotator(ca *CA, nodeID string, ttl, renewLead time.Duration, scopes 
 }
 
 func (r *AutoRotator) rotateLocked() error {
+	if r == nil || r.ca == nil {
+		return errors.New("cert: rotator not initialized")
+	}
 	tc, leaf, err := r.ca.Mint(r.nodeID, r.ttl, r.scopes)
 	if err != nil {
 		return err
@@ -389,6 +483,9 @@ func (r *AutoRotator) rotateLocked() error {
 
 // GetCertificate returns a valid certificate, auto-rotating if within renewLead of expiry or revoked.
 func (r *AutoRotator) GetCertificate() (*tls.Certificate, error) {
+	if r == nil || r.ca == nil {
+		return nil, ErrCertUntrusted
+	}
 	now := r.ca.Now()
 	r.mu.RLock()
 	needRotate := r.leaf == nil || now.After(r.leaf.NotAfter.Add(-r.renewLead)) || r.ca.IsRevoked(r.leaf.SerialNumber)
@@ -413,6 +510,9 @@ func (r *AutoRotator) GetCertificate() (*tls.Certificate, error) {
 
 // Rotations returns the total number of certificates minted by this rotator.
 func (r *AutoRotator) Rotations() int {
+	if r == nil {
+		return 0
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.rotations

@@ -4,12 +4,14 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"math/big"
+	"strings"
 	"time"
 )
 
@@ -32,12 +34,29 @@ var preferCurves = []tls.CurveID{tls.X25519MLKEM768, tls.X25519}
 
 // NewNodeCert makes a fresh Ed25519 certificate for this node's PQ listener.
 func NewNodeCert(name string) (tls.Certificate, error) {
+	if name == "" || strings.TrimSpace(name) != name || len(name) > 253 || strings.ContainsAny(name, "\x00\r\n") {
+		return tls.Certificate{}, errors.New("vpqn: invalid certificate node name")
+	}
+	for i := 0; i < len(name); i++ {
+		if name[i] < 0x20 || name[i] == 0x7f {
+			return tls.Certificate{}, errors.New("vpqn: control character in certificate node name")
+		}
+	}
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return tls.Certificate{}, err
 	}
+	var serialBytes [16]byte
+	if _, err := rand.Read(serialBytes[:]); err != nil {
+		return tls.Certificate{}, fmt.Errorf("vpqn: generate serial: %w", err)
+	}
+	serialBytes[0] &= 0x7f
+	serial := new(big.Int).SetBytes(serialBytes[:])
+	if serial.Sign() <= 0 {
+		serial.SetInt64(1)
+	}
 	tmpl := &x509.Certificate{
-		SerialNumber: big.NewInt(time.Now().UnixNano()),
+		SerialNumber: serial,
 		NotBefore:    time.Now().Add(-time.Minute),
 		NotAfter:     time.Now().Add(30 * 24 * time.Hour),
 		DNSNames:     []string{name},
@@ -55,10 +74,10 @@ func NewNodeCert(name string) (tls.Certificate, error) {
 func Fingerprint(der []byte) string { s := sha256.Sum256(der); return hex.EncodeToString(s[:]) }
 
 func curves(m PQMode) []tls.CurveID {
-	if m == PQRequire {
-		return pqCurves
+	if m == PQPrefer {
+		return preferCurves
 	}
-	return preferCurves
+	return pqCurves
 }
 
 // ServerConfig is the PQ listener's TLS config.
@@ -75,11 +94,28 @@ func ClientConfig(m PQMode, pin string) *tls.Config {
 		CurvePreferences:   curves(m),
 		InsecureSkipVerify: true, // identity checked below and by WireGuard
 		VerifyConnection: func(cs tls.ConnectionState) error {
-			if len(cs.PeerCertificates) == 0 {
+			if cs.Version != tls.VersionTLS13 {
+				return errors.New("vpqn: TLS 1.3 required")
+			}
+			if m != PQPrefer && !IsPQ(cs) {
+				return errors.New("vpqn: peer did not negotiate hybrid post-quantum key exchange")
+			}
+			if len(cs.PeerCertificates) == 0 || cs.PeerCertificates[0] == nil {
 				return errors.New("vpqn: no server certificate")
 			}
-			if pin != "" && Fingerprint(cs.PeerCertificates[0].Raw) != pin {
-				return errors.New("vpqn: server certificate does not match the pin")
+			if pin != "" {
+				if len(pin) != 64 {
+					return errors.New("vpqn: invalid certificate pin format")
+				}
+				for i := 0; i < 64; i++ {
+					c := pin[i]
+					if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+						return errors.New("vpqn: invalid certificate pin format")
+					}
+				}
+				if subtle.ConstantTimeCompare([]byte(Fingerprint(cs.PeerCertificates[0].Raw)), []byte(pin)) != 1 {
+					return errors.New("vpqn: server certificate does not match the pin")
+				}
 			}
 			return nil
 		},

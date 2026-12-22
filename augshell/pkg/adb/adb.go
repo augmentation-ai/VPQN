@@ -54,18 +54,64 @@ func NewDeviceRegistry() *DeviceRegistry {
 	return &DeviceRegistry{devices: make(map[string]DeviceEntry)}
 }
 
+func isStrictLowerHex64(v string) bool {
+	if len(v) != 64 {
+		return false
+	}
+	for i := 0; i < 64; i++ {
+		c := v[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func isDigitsOnly(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // Register adds or updates a VPQN Android device peer, refusing port 22 and Wi-Fi :5555.
 func (r *DeviceRegistry) Register(alias, nodeID, endpoint string) error {
-	alias = strings.TrimSpace(alias)
-	if alias == "" {
-		return errors.New("adb: device alias required")
+	if r == nil {
+		return errors.New("adb: device registry is nil")
+	}
+	for i := 0; i < len(alias); i++ {
+		if alias[i] < 0x20 || alias[i] == 0x7f {
+			return errors.New("adb: control character in device alias")
+		}
+	}
+	if alias == "" || strings.TrimSpace(alias) != alias {
+		return errors.New("adb: device alias is empty or has outer whitespace")
+	}
+	if len(alias) > 64 {
+		return errors.New("adb: device alias exceeds 64 byte limit")
+	}
+	for i := 0; i < len(endpoint); i++ {
+		if endpoint[i] < 0x20 || endpoint[i] == 0x7f {
+			return errors.New("adb: control character in endpoint")
+		}
 	}
 	if err := cert.ValidateNodeID(nodeID); err != nil {
 		return err
 	}
-	_, portStr, err := net.SplitHostPort(endpoint)
+	host, portStr, err := net.SplitHostPort(endpoint)
 	if err != nil {
 		return fmt.Errorf("adb: invalid endpoint %q: %w", endpoint, err)
+	}
+	if strings.TrimSpace(host) == "" || strings.ContainsAny(host, "@/?# \t") {
+		return fmt.Errorf("adb: invalid endpoint host in %q", endpoint)
+	}
+	if !isDigitsOnly(portStr) {
+		return fmt.Errorf("adb: invalid endpoint port %q", portStr)
 	}
 	port, err := strconv.Atoi(portStr)
 	if err != nil || port <= 0 || port > 65535 {
@@ -76,6 +122,9 @@ func (r *DeviceRegistry) Register(alias, nodeID, endpoint string) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.devices == nil {
+		r.devices = make(map[string]DeviceEntry)
+	}
 	r.devices[alias] = DeviceEntry{
 		Alias:    alias,
 		NodeID:   nodeID,
@@ -86,6 +135,9 @@ func (r *DeviceRegistry) Register(alias, nodeID, endpoint string) error {
 
 // Resolve returns the registered VPQN peer entry for alias.
 func (r *DeviceRegistry) Resolve(alias string) (DeviceEntry, error) {
+	if r == nil {
+		return DeviceEntry{}, errors.New("adb: device registry is nil")
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	e, ok := r.devices[alias]
@@ -97,6 +149,9 @@ func (r *DeviceRegistry) Resolve(alias string) (DeviceEntry, error) {
 
 // List returns all registered VPQN Android devices sorted by alias.
 func (r *DeviceRegistry) List() []DeviceEntry {
+	if r == nil {
+		return nil
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	out := make([]DeviceEntry, 0, len(r.devices))
@@ -128,14 +183,14 @@ type PolicyGate struct {
 }
 
 func (g *PolicyGate) now() time.Time {
-	if g.NowFn != nil {
+	if g != nil && g.NowFn != nil {
 		return g.NowFn().UTC()
 	}
 	return time.Now().UTC()
 }
 
 func (g *PolicyGate) record(req PolicyRequest, decision, reason string) error {
-	if g.Audit == nil {
+	if g == nil || g.Audit == nil {
 		return nil
 	}
 	bioID := ""
@@ -158,9 +213,26 @@ func (g *PolicyGate) record(req PolicyRequest, decision, reason string) error {
 
 // Authorize validates an Auto-ADB request and appends an immutable audit receipt.
 func (g *PolicyGate) Authorize(req PolicyRequest) error {
+	if g == nil {
+		return errors.New("adb: policy gate is nil")
+	}
 	if !strings.HasPrefix(req.Scope, "adb.") || !capability.IsValidScope(req.Scope) {
 		_ = g.record(req, "DENY", ErrInvalidScope.Error())
 		return fmt.Errorf("%w: %q", ErrInvalidScope, req.Scope)
+	}
+	if len(req.Action) > 4096 {
+		_ = g.record(req, "DENY", "adb: action exceeds 4096 byte limit")
+		return errors.New("adb: action exceeds 4096 byte limit")
+	}
+	if req.TargetSHA256 != "" && !isStrictLowerHex64(req.TargetSHA256) {
+		_ = g.record(req, "DENY", "adb: target_sha256 must be lowercase 64-hex")
+		return errors.New("adb: target_sha256 must be lowercase 64-hex")
+	}
+	for i := 0; i < len(req.Action); i++ {
+		if req.Action[i] < 0x20 || req.Action[i] == 0x7f {
+			_ = g.record(req, "DENY", "adb: action contains control character")
+			return errors.New("adb: action contains control character")
+		}
 	}
 	if err := req.Token.Verify(g.IssuerPub, g.now(), req.CallerNodeID, req.TargetNodeID, req.Scope); err != nil {
 		_ = g.record(req, "DENY", err.Error())
@@ -189,12 +261,23 @@ func (g *PolicyGate) Authorize(req PolicyRequest) error {
 // ValidateLoopbackBind strictly requires a loopback IP (127.0.0.1 or ::1) and
 // forbids ports 22 and 5555.
 func ValidateLoopbackBind(addr string) error {
+	if strings.TrimSpace(addr) != addr || addr == "" {
+		return fmt.Errorf("%w: empty or whitespace-padded address %q", ErrNonLoopbackRefused, addr)
+	}
+	for i := 0; i < len(addr); i++ {
+		if addr[i] < 0x20 || addr[i] == 0x7f {
+			return fmt.Errorf("%w: control character in address %q", ErrNonLoopbackRefused, addr)
+		}
+	}
 	host, portStr, err := net.SplitHostPort(addr)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrNonLoopbackRefused, err)
 	}
 	if !netaddr.IsStrictLoopbackHost(host) {
 		return fmt.Errorf("%w: host %q", ErrNonLoopbackRefused, host)
+	}
+	if !isDigitsOnly(portStr) {
+		return fmt.Errorf("adb: invalid bind port %q", portStr)
 	}
 	port, err := strconv.Atoi(portStr)
 	if err != nil || port < 0 || port > 65535 {
@@ -243,18 +326,32 @@ func StartLoopbackProxy(listenAddr string, dialRemote func(ctx context.Context) 
 
 // Addr returns the bound loopback address (e.g. 127.0.0.1:41823).
 func (p *LoopbackProxy) Addr() string {
+	if p == nil || p.ln == nil {
+		return ""
+	}
 	return p.ln.Addr().String()
 }
 
 // ConnectionsTotal returns the total number of accepted local ADB streams.
 func (p *LoopbackProxy) ConnectionsTotal() int64 {
+	if p == nil {
+		return 0
+	}
 	return p.connsTotal.Load()
 }
 
 // Close shuts down the loopback listener and waits for active streams to finish.
 func (p *LoopbackProxy) Close() error {
-	p.cancel()
-	err := p.ln.Close()
+	if p == nil {
+		return errors.New("adb: loopback proxy is nil")
+	}
+	if p.cancel != nil {
+		p.cancel()
+	}
+	var err error
+	if p.ln != nil {
+		err = p.ln.Close()
+	}
 	p.wg.Wait()
 	return err
 }
@@ -276,12 +373,22 @@ func (p *LoopbackProxy) acceptLoop() {
 }
 
 func (p *LoopbackProxy) handleConn(localConn net.Conn) {
+	if localConn == nil {
+		return
+	}
 	defer localConn.Close()
-	remoteConn, err := p.dialRemote(p.ctx)
-	if err != nil {
+	if p == nil || p.dialRemote == nil {
+		return
+	}
+	ctx := p.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	remoteConn, err := p.dialRemote(ctx)
+	if err != nil || remoteConn == nil {
 		return
 	}
 	defer remoteConn.Close()
 
-	BridgeContext(p.ctx, localConn, remoteConn, DrainGrace)
+	BridgeContext(ctx, localConn, remoteConn, DrainGrace)
 }

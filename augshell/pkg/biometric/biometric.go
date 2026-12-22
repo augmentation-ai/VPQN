@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -47,6 +48,11 @@ func NormalizeCommand(argv []string) (string, error) {
 		if clean == "" {
 			return "", errors.New("biometric: blank command argument")
 		}
+		for i := 0; i < len(clean); i++ {
+			if clean[i] < 0x20 || clean[i] == 0x7f {
+				return "", errors.New("biometric: control character in command argument")
+			}
+		}
 		h.Write([]byte(strconv.Itoa(len(clean))))
 		h.Write([]byte{':'})
 		h.Write([]byte(clean))
@@ -61,8 +67,8 @@ func HashPayload(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func isHex64(s string) bool {
-	if len(s) != 64 {
+func isHexLower(s string, n int) bool {
+	if len(s) != n {
 		return false
 	}
 	for i := 0; i < len(s); i++ {
@@ -72,6 +78,10 @@ func isHex64(s string) bool {
 		}
 	}
 	return true
+}
+
+func isHex64(s string) bool {
+	return isHexLower(s, 64)
 }
 
 // Assertion is a single-use hardware-signed biometric approval bound to an exact SHA-256 hash.
@@ -88,14 +98,30 @@ type Assertion struct {
 }
 
 // Sign mints a new hardware biometric assertion with TTL strictly in (0, 60s].
+func hasControlChar(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
 func Sign(hwPriv ed25519.PrivateKey, keyID, scope, callerNodeID, targetNodeID, targetSHA256 string, now time.Time, ttl time.Duration) (Assertion, error) {
 	if len(hwPriv) != ed25519.PrivateKeySize {
 		return Assertion{}, ErrBadSignature
 	}
+	if keyID == "" || strings.TrimSpace(keyID) != keyID ||
+		callerNodeID == "" || strings.TrimSpace(callerNodeID) != callerNodeID ||
+		targetNodeID == "" || strings.TrimSpace(targetNodeID) != targetNodeID {
+		return Assertion{}, errors.New("biometric: key_id, caller_node_id, and target_node_id are required without outer whitespace")
+	}
+	if hasControlChar(keyID) || hasControlChar(callerNodeID) || hasControlChar(targetNodeID) {
+		return Assertion{}, errors.New("biometric: control character in assertion identity field")
+	}
 	if !capability.IsValidScope(scope) {
 		return Assertion{}, fmt.Errorf("%w: %q", ErrScopeMismatch, scope)
 	}
-	targetSHA256 = strings.ToLower(strings.TrimSpace(targetSHA256))
 	if !isHex64(targetSHA256) {
 		return Assertion{}, ErrInvalidHash
 	}
@@ -155,6 +181,9 @@ func NewVerifier(keys map[string]ed25519.PublicKey, nowFn func() time.Time) *Ver
 	}
 	cp := make(map[string]ed25519.PublicKey, len(keys))
 	for k, v := range keys {
+		if strings.TrimSpace(k) == "" || hasControlChar(k) || len(v) != ed25519.PublicKeySize {
+			continue
+		}
 		cp[k] = append(ed25519.PublicKey(nil), v...)
 	}
 	return &Verifier{
@@ -166,11 +195,21 @@ func NewVerifier(keys map[string]ed25519.PublicKey, nowFn func() time.Time) *Ver
 
 // Verify checks signature, 60s TTL ceiling, expiry, scope, node bindings, exact hash, and consumes nonce.
 func (v *Verifier) Verify(a Assertion, expectedScope, expectedCaller, expectedTarget, expectedSHA256 string) error {
-	expectedSHA256 = strings.ToLower(strings.TrimSpace(expectedSHA256))
+	if v == nil || v.nowFn == nil {
+		return ErrBadSignature
+	}
+	if a.KeyID == "" || strings.TrimSpace(a.KeyID) != a.KeyID ||
+		a.CallerNodeID == "" || strings.TrimSpace(a.CallerNodeID) != a.CallerNodeID ||
+		a.TargetNodeID == "" || strings.TrimSpace(a.TargetNodeID) != a.TargetNodeID {
+		return ErrBadSignature
+	}
+	if hasControlChar(a.KeyID) || hasControlChar(a.CallerNodeID) || hasControlChar(a.TargetNodeID) {
+		return ErrBadSignature
+	}
 	if !isHex64(expectedSHA256) || !isHex64(a.TargetSHA256) {
 		return ErrInvalidHash
 	}
-	if a.Scope != expectedScope {
+	if !capability.IsValidScope(expectedScope) || !capability.IsValidScope(a.Scope) || a.Scope != expectedScope {
 		return fmt.Errorf("%w: got %q want %q", ErrScopeMismatch, a.Scope, expectedScope)
 	}
 	if a.CallerNodeID != expectedCaller || a.TargetNodeID != expectedTarget {
@@ -179,16 +218,22 @@ func (v *Verifier) Verify(a Assertion, expectedScope, expectedCaller, expectedTa
 	if a.TargetSHA256 != expectedSHA256 {
 		return fmt.Errorf("%w: got %s want %s", ErrHashMismatch, a.TargetSHA256[:12], expectedSHA256[:12])
 	}
-	life := time.Duration(a.ExpiresAtUnix-a.IssuedAtUnix) * time.Second
-	if life <= 0 || life > MaxBiometricTTL {
-		return fmt.Errorf("%w: lifetime=%v", ErrTTLTooLong, life)
+	if a.IssuedAtUnix <= 0 || a.ExpiresAtUnix <= a.IssuedAtUnix {
+		return fmt.Errorf("%w: invalid timestamp range", ErrTTLTooLong)
+	}
+	// Overflow-free TTL check in seconds (avoids int64/time.Duration wrap-around).
+	if uint64(a.ExpiresAtUnix)-uint64(a.IssuedAtUnix) > uint64(MaxBiometricTTL/time.Second) {
+		return fmt.Errorf("%w: lifetime exceeds %v", ErrTTLTooLong, MaxBiometricTTL)
 	}
 	nowUnix := v.nowFn().UTC().Unix()
-	if nowUnix > a.ExpiresAtUnix || nowUnix < a.IssuedAtUnix-5 {
+	if nowUnix > a.ExpiresAtUnix || (a.IssuedAtUnix > 5 && nowUnix < a.IssuedAtUnix-5) {
 		return ErrExpired
 	}
-	if len(a.NonceHex) != 32 {
+	if !isHexLower(a.NonceHex, 32) {
 		return ErrReplayDetected
+	}
+	if !isHexLower(a.SignatureHex, ed25519.SignatureSize*2) {
+		return ErrBadSignature
 	}
 	sig, err := hex.DecodeString(a.SignatureHex)
 	if err != nil || len(sig) != ed25519.SignatureSize {
@@ -204,14 +249,17 @@ func (v *Verifier) Verify(a Assertion, expectedScope, expectedCaller, expectedTa
 	if !ed25519.Verify(pub, a.canonicalBytes(), sig) {
 		return ErrBadSignature
 	}
-	// Prune expired nonces and reject any replay.
+	// Prune expired nonces (overflow-safe) and reject any replay.
 	for n, exp := range v.used {
-		if nowUnix > exp+60 {
+		if exp < math.MaxInt64-60 && nowUnix > exp+60 {
 			delete(v.used, n)
 		}
 	}
 	if _, replayed := v.used[a.NonceHex]; replayed {
 		return ErrReplayDetected
+	}
+	if v.used == nil {
+		v.used = make(map[string]int64)
 	}
 	v.used[a.NonceHex] = a.ExpiresAtUnix
 	return nil

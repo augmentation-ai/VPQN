@@ -31,6 +31,10 @@ var (
 // production.
 var afterOpenHook func()
 
+// afterReadHook runs between reading the secret file and the post-read fstat check. Tests use it to inject a
+// concurrent hardlink or chmod; it is nil in production.
+var afterReadHook func()
+
 // euidFn is the identity files must belong to. Tests replace it to prove the foreign-owner refusal without a second
 // uid; it is os.Geteuid in production.
 var euidFn = os.Geteuid
@@ -47,6 +51,14 @@ const (
 // every check and the read on that one descriptor. The old Lstat-then-ReadFile pair let the path be swapped for a
 // different file between the check and the read.
 func readDescriptor(path string, kind fileKind) ([]byte, error) {
+	if path == "" || strings.TrimSpace(path) != path || len(path) > 4096 {
+		return nil, errors.New("vault: invalid credential file path")
+	}
+	for i := 0; i < len(path); i++ {
+		if path[i] < 0x20 || path[i] == 0x7f {
+			return nil, errors.New("vault: control character in credential file path")
+		}
+	}
 	secret := kind == kindSecret
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
@@ -105,13 +117,27 @@ func readDescriptor(path string, kind fileKind) ([]byte, error) {
 		return nil, ErrCredentialSize
 	}
 	if secret {
-		// The same descriptor must still describe a 0600/0400 file after the read (a chmod during the read refuses).
+		if afterReadHook != nil {
+			afterReadHook()
+		}
+		// The same descriptor must still describe a regular, caller-owned, single-link 0600/0400 file after the read.
 		fi2, err := f.Stat()
 		if err != nil {
 			return nil, err
 		}
+		if !fi2.Mode().IsRegular() {
+			return nil, ErrCredentialType
+		}
 		if p := fi2.Mode().Perm(); p != 0o400 && p != 0o600 {
 			return nil, ErrCredentialMode
+		}
+		if st2, ok := fi2.Sys().(*syscall.Stat_t); ok {
+			if int(st2.Uid) != euidFn() {
+				return nil, ErrCredentialOwner
+			}
+			if st2.Nlink > 1 {
+				return nil, ErrCredentialLinks
+			}
 		}
 	}
 	return raw, nil
@@ -127,6 +153,11 @@ func ReadStrictSecretFile(path string) (string, error) {
 	val := strings.TrimSpace(string(raw))
 	if val == "" || strings.ContainsAny(val, "\r\n\x00") {
 		return "", errors.New("vault: secret file must be single-line non-empty")
+	}
+	for i := 0; i < len(val); i++ {
+		if val[i] < 0x20 || val[i] == 0x7f {
+			return "", errors.New("vault: secret file value contains control character")
+		}
 	}
 	return val, nil
 }
@@ -159,10 +190,19 @@ func ReadTrustFile(path string) ([]byte, error) {
 func ParseEd25519PubSpec(spec string) ([]byte, error) {
 	spec = strings.TrimSpace(spec)
 	if spec == "" {
-		return nil, errors.New("empty ed25519 public key")
+		return nil, errors.New("empty or malformed ed25519 public key")
+	}
+	for i := 0; i < len(spec); i++ {
+		if spec[i] < 0x20 || spec[i] == 0x7f {
+			return nil, errors.New("control character in ed25519 public key")
+		}
 	}
 	decode := func(h string) ([]byte, bool) {
-		b, err := hex.DecodeString(strings.TrimSpace(h))
+		h = strings.TrimSpace(h)
+		if !isStrictLowerHex64(h) {
+			return nil, false
+		}
+		b, err := hex.DecodeString(h)
 		return b, err == nil && len(b) == 32
 	}
 	if b, ok := decode(spec); ok {

@@ -12,13 +12,16 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"math"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"tailscale.com/client/local"
@@ -111,6 +114,9 @@ type Node struct {
 
 // Start joins the network and starts the PQ listener, the watcher and the local API.
 func Start(ctx context.Context, c Config) (*Node, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	fdOwned := c.UseTunFD && c.TunFD > 0
 	var tunDev tun.Device
 	tunHandedToSrv := false
@@ -125,8 +131,29 @@ func Start(ctx context.Context, c Config) (*Node, error) {
 	if c.UseTunFD && c.TunFD <= 0 {
 		return nil, fmt.Errorf("vpqn: invalid tun fd %d", c.TunFD)
 	}
-	if c.Dir == "" || c.Hostname == "" {
-		return nil, errors.New("vpqn: Dir and Hostname are required")
+	if strings.TrimSpace(c.Dir) == "" || hasPathControlChar(c.Dir) {
+		return nil, errors.New("vpqn: invalid Dir")
+	}
+	if strings.TrimSpace(c.Hostname) == "" || hasPathControlChar(c.Hostname) {
+		return nil, errors.New("vpqn: invalid Hostname")
+	}
+	if hasPathControlChar(c.ControlURL) {
+		return nil, errors.New("vpqn: invalid ControlURL")
+	}
+	if hasPathControlChar(c.AuthKey) {
+		return nil, errors.New("vpqn: invalid AuthKey")
+	}
+	if hasPathControlChar(c.APIAddr) {
+		return nil, errors.New("vpqn: invalid APIAddr")
+	}
+	if c.APIAddr != "" && !strings.HasPrefix(c.APIAddr, "127.0.0.1:") && !strings.HasPrefix(c.APIAddr, "[::1]:") {
+		return nil, errors.New("vpqn: invalid APIAddr: the local API must listen on loopback")
+	}
+	if c.PQPort < 0 || c.PQPort > 65535 {
+		return nil, fmt.Errorf("vpqn: invalid PQPort %d", c.PQPort)
+	}
+	if c.Interval < 0 || c.SuperviseEvery < 0 || c.JoinTimeout < 0 {
+		return nil, errors.New("vpqn: negative interval or timeout")
 	}
 	// One absolute Dir for the node's whole life: Leave, the leave API and every
 	// saved path then name the same directory even if the process changes its
@@ -297,25 +324,136 @@ func Start(ctx context.Context, c Config) (*Node, error) {
 	return n, nil
 }
 
-func loadToken(path string) (string, error) {
-	if b, err := os.ReadFile(path); err == nil {
-		return strings.TrimSpace(string(b)), nil
+func hasPathControlChar(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
 	}
-	b := make([]byte, 32)
-	rand.Read(b)
-	t := hex.EncodeToString(b)
-	return t, os.WriteFile(path, []byte(t+"\n"), 0o600)
+	return false
+}
+
+func writeFileAtomicNoFollow(dir, name string, data []byte) error {
+	if strings.TrimSpace(dir) == "" || hasPathControlChar(dir) {
+		return errors.New("vpqn: invalid target directory")
+	}
+	if strings.TrimSpace(name) == "" || hasPathControlChar(name) || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+		return errors.New("vpqn: invalid target filename")
+	}
+	p := filepath.Join(dir, name)
+	f, err := os.CreateTemp(dir, "."+name+".tmp.*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		return err
+	}
+	_, werr := f.Write(data)
+	serr := f.Sync()
+	if err := errors.Join(werr, serr, f.Close()); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
+func readFileNoFollow(path string, maxBytes int64) ([]byte, error) {
+	if strings.TrimSpace(path) == "" || hasPathControlChar(path) {
+		return nil, errors.New("vpqn: invalid file path")
+	}
+	if maxBytes <= 0 {
+		return nil, errors.New("vpqn: maxBytes must be positive")
+	}
+	if maxBytes == math.MaxInt64 {
+		maxBytes = math.MaxInt64 - 1
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, errors.New("vpqn: path must be a regular file")
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
+		return nil, errors.New("vpqn: path must not be hardlinked")
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > maxBytes {
+		return nil, fmt.Errorf("vpqn: file exceeds %d byte limit", maxBytes)
+	}
+	return b, nil
+}
+
+func isBearerAuthorized(hdr, token string) bool {
+	if strings.TrimSpace(token) == "" || hasPathControlChar(token) {
+		return false
+	}
+	got, ok := strings.CutPrefix(hdr, "Bearer ")
+	return ok && subtle.ConstantTimeCompare([]byte(got), []byte(token)) == 1
+}
+
+func loadToken(path string) (string, error) {
+	b, err := readFileNoFollow(path, 4096)
+	if err == nil {
+		t := strings.TrimSpace(string(b))
+		if t == "" || strings.ContainsAny(t, "\r\n\x00") {
+			return "", errors.New("vpqn: API token file must contain a single non-empty line without NUL")
+		}
+		if hasPathControlChar(t) {
+			return "", errors.New("vpqn: API token file contains control character")
+		}
+		return t, nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", fmt.Errorf("vpqn: generate token: %w", err)
+	}
+	t := hex.EncodeToString(raw)
+	if err := writeFileAtomicNoFollow(filepath.Dir(path), filepath.Base(path), []byte(t+"\n")); err != nil {
+		return "", err
+	}
+	return t, nil
 }
 
 // enrollWithRetry asks for a key until it gets one or ctx ends: 1, 2, 4 ... 60 s.
 func enrollWithRetry(ctx context.Context, c Config) (string, string, error) {
+	if c.Enroll == nil {
+		return "", "", errors.New("vpqn: enroll callback not configured")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	wait := time.Second
 	for {
 		cu, key, err := c.Enroll(ctx)
 		if err == nil {
 			return cu, key, nil
 		}
-		c.Logf("vpqn: enrol failed (%v); retrying in %s", err, wait)
+		if c.Logf != nil {
+			c.Logf("vpqn: enrol failed (%v); retrying in %s", err, wait)
+		}
 		log.Printf("vpqn: network not joined yet (%v); retrying in %s", err, wait)
 		select {
 		case <-ctx.Done():
@@ -329,17 +467,10 @@ func enrollWithRetry(ctx context.Context, c Config) (string, string, error) {
 }
 
 func saveControl(dir, u string) error {
-	p := filepath.Join(dir, "control.url")
-	f, err := os.OpenFile(p+".tmp", os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
+	if strings.TrimSpace(u) == "" || hasPathControlChar(u) {
+		return errors.New("vpqn: invalid coordinator URL")
 	}
-	_, werr := f.Write([]byte(u + "\n"))
-	serr := f.Sync()
-	if err := errors.Join(werr, serr, f.Close()); err != nil {
-		return err
-	}
-	return os.Rename(p+".tmp", p)
+	return writeFileAtomicNoFollow(dir, "control.url", []byte(u+"\n"))
 }
 func loadControl(dir string) string {
 	u, _ := readControl(dir)
@@ -347,7 +478,36 @@ func loadControl(dir string) string {
 }
 
 func sameControl(a, b string) bool {
-	return strings.TrimRight(strings.TrimSpace(a), "/") == strings.TrimRight(strings.TrimSpace(b), "/")
+	if hasPathControlChar(a) || hasPathControlChar(b) {
+		return false
+	}
+	na := strings.TrimRight(strings.TrimSpace(a), "/")
+	nb := strings.TrimRight(strings.TrimSpace(b), "/")
+	if na == "" || nb == "" {
+		return false
+	}
+	return na == nb
+}
+
+func rejectStrictStateJSON(raw []byte) error {
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if d, ok := tok.(json.Delim); !ok || d != '{' {
+		return errors.New("expected JSON object")
+	}
+	if err := scanJSONNoDup(dec, tok, true, 0); err != nil {
+		return err
+	}
+	if extra, err := dec.Token(); err != io.EOF {
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("unexpected trailing JSON token %v", extra)
+	}
+	return nil
 }
 
 // savedControlFromState recovers a single verified coordinator URL from
@@ -355,8 +515,14 @@ func sameControl(a, b string) bool {
 // _profiles (LoginProfile.ControlURL) and profile-* (Prefs.ControlURL) and
 // returns a URL only when every recorded value agrees on one non-empty server.
 func savedControlFromState(dir string) (string, error) {
-	b, err := os.ReadFile(filepath.Join(dir, "tsnet", "tailscaled.state"))
+	if strings.TrimSpace(dir) == "" || hasPathControlChar(dir) {
+		return "", errors.New("vpqn: invalid state directory")
+	}
+	b, err := readFileNoFollow(filepath.Join(dir, "tsnet", "tailscaled.state"), 4<<20)
 	if err != nil {
+		return "", err
+	}
+	if err := rejectStrictStateJSON(b); err != nil {
 		return "", err
 	}
 	var st map[string][]byte
@@ -408,11 +574,21 @@ func savedControlFromState(dir string) (string, error) {
 // readControl returns the saved coordinator; "" with no error only when
 // none was saved. A read failure is an error, never an empty answer.
 func readControl(dir string) (string, error) {
-	b, err := os.ReadFile(filepath.Join(dir, "control.url"))
+	if strings.TrimSpace(dir) == "" || hasPathControlChar(dir) {
+		return "", errors.New("vpqn: invalid state directory")
+	}
+	b, err := readFileNoFollow(filepath.Join(dir, "control.url"), 4096)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", nil
 	}
-	return strings.TrimSpace(string(b)), err
+	if err != nil {
+		return "", err
+	}
+	u := strings.TrimSpace(string(b))
+	if hasPathControlChar(u) {
+		return "", errors.New("vpqn: control.url contains control character")
+	}
+	return u, nil
 }
 
 // removeAll is os.RemoveAll; tests replace it to make a wipe fail.
@@ -425,7 +601,12 @@ var removeAll = os.RemoveAll
 // that is left on disk. A failed wipe returns an error; calling it again is safe.
 func ForgetState(dir string) error {
 	if dir == "" || !filepath.IsAbs(dir) {
-		return errors.New("vpqn: forget: dir must be an absolute path")
+		return errors.New("vpqn: forget: dir must be an absolute path without control characters")
+	}
+	for i := 0; i < len(dir); i++ {
+		if dir[i] < 0x20 || dir[i] == 0x7f {
+			return errors.New("vpqn: forget: dir must be an absolute path without control characters")
+		}
 	}
 	if d := filepath.Clean(dir); d == "/" || d == "." || d == filepath.VolumeName(d)+string(filepath.Separator) {
 		return errors.New("vpqn: forget: refusing an empty or root directory")
@@ -447,20 +628,13 @@ const joinedFile = "joined"
 
 // markJoined writes the marker durably (temp file, sync, rename).
 func markJoined(dir string) error {
-	p := filepath.Join(dir, joinedFile)
-	f, err := os.OpenFile(p+".tmp", os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	_, werr := f.Write([]byte("1\n"))
-	serr := f.Sync()
-	if err := errors.Join(werr, serr, f.Close()); err != nil {
-		return err
-	}
-	return os.Rename(p+".tmp", p)
+	return writeFileAtomicNoFollow(dir, joinedFile, []byte("1\n"))
 }
 
 func hasJoined(dir string) bool {
+	if strings.TrimSpace(dir) == "" || hasPathControlChar(dir) {
+		return false
+	}
 	_, err := os.Stat(filepath.Join(dir, joinedFile))
 	return err == nil
 }
@@ -475,11 +649,17 @@ func hasJoined(dir string) bool {
 // recognised. Any other or unknown record, or anything unreadable, counts as
 // joined: identity is kept unless proven never persisted.
 func neverJoined(dir string) bool {
+	if strings.TrimSpace(dir) == "" || hasPathControlChar(dir) {
+		return false
+	}
 	if _, err := os.Stat(filepath.Join(dir, joinedFile)); !errors.Is(err, fs.ErrNotExist) {
 		return false
 	}
-	b, err := os.ReadFile(filepath.Join(dir, "tsnet", "tailscaled.state"))
+	b, err := readFileNoFollow(filepath.Join(dir, "tsnet", "tailscaled.state"), 4<<20)
 	if err != nil {
+		return false
+	}
+	if err := rejectStrictStateJSON(b); err != nil {
 		return false
 	}
 	var st map[string][]byte
@@ -492,13 +672,27 @@ func neverJoined(dir string) bool {
 // Leave closes the node and wipes its network state (used on unlink).
 // On a failed wipe, ForgetState (or mobile.Forget) can be called again.
 func (n *Node) Leave() error {
+	if n == nil {
+		return errors.New("vpqn: node not initialized")
+	}
 	err := errors.Join(n.Close(), ForgetState(n.cfg.Dir))
-	n.leftOnce.Do(func() { close(n.Left) })
+	if n.Left != nil {
+		n.leftOnce.Do(func() { close(n.Left) })
+	}
 	return err
 }
 
 // APIAddr is where the local API listens.
-func (n *Node) APIAddr() string { return n.api.Addr().String() }
+func (n *Node) APIAddr() string {
+	if n == nil || n.api == nil {
+		return ""
+	}
+	addr := n.api.Addr()
+	if addr == nil {
+		return ""
+	}
+	return addr.String()
+}
 
 // SelfIP returns this node's authenticated VPQN IPv4 address (100.x.y.z) or "".
 func (n *Node) SelfIP() string {
@@ -534,18 +728,63 @@ func (n *Node) TunName() string {
 }
 
 // CertFingerprint is this node's PQ listener certificate pin.
-func (n *Node) CertFingerprint() string { return Fingerprint(n.cert.Certificate[0]) }
+func (n *Node) CertFingerprint() string {
+	if n == nil || len(n.cert.Certificate) == 0 {
+		return ""
+	}
+	return Fingerprint(n.cert.Certificate[0])
+}
 
 // Dial reaches a device on the network from inside the app (no OS VPN needed).
 func (n *Node) Dial(ctx context.Context, network, addr string) (net.Conn, error) {
+	if strings.TrimSpace(network) == "" || hasPathControlChar(network) {
+		return nil, errors.New("vpqn: invalid dial network")
+	}
+	if strings.TrimSpace(addr) == "" || hasPathControlChar(addr) {
+		return nil, errors.New("vpqn: invalid dial address")
+	}
+	if n == nil || n.srv == nil {
+		return nil, errors.New("vpqn: node not initialized")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return n.srv.Dial(ctx, network, addr)
 }
 
 // HTTPClient talks to devices on the network.
-func (n *Node) HTTPClient() *http.Client { return n.srv.HTTPClient() }
+func (n *Node) HTTPClient() *http.Client {
+	if n == nil || n.srv == nil {
+		return nil
+	}
+	return n.srv.HTTPClient()
+}
 
 // DialPQ opens a post-quantum TLS connection to another app instance.
 func (n *Node) DialPQ(ctx context.Context, addr, pin string) (*tls.Conn, error) {
+	if strings.TrimSpace(addr) == "" || hasPathControlChar(addr) {
+		return nil, errors.New("vpqn: control character or empty dial address")
+	}
+	if hasPathControlChar(pin) {
+		return nil, errors.New("vpqn: control character in certificate pin")
+	}
+	if pin != "" {
+		if len(pin) != 64 {
+			return nil, errors.New("vpqn: invalid certificate pin format")
+		}
+		for i := 0; i < 64; i++ {
+			c := pin[i]
+			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+				return nil, errors.New("vpqn: invalid certificate pin format")
+			}
+		}
+	}
+	if n == nil || n.srv == nil {
+		return nil, errors.New("vpqn: node not initialized")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	raw, err := n.srv.Dial(ctx, "tcp", addr)
 	if err != nil {
 		return nil, err
@@ -560,6 +799,12 @@ func (n *Node) DialPQ(ctx context.Context, addr, pin string) (*tls.Conn, error) 
 
 // Devices lists the network as this node sees it.
 func (n *Node) Devices(ctx context.Context, probe bool) ([]Device, error) {
+	if n == nil || n.lc == nil {
+		return nil, errors.New("vpqn: node not initialized")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	st, err := n.lc.Status(ctx)
 	if err != nil {
 		return nil, err
@@ -570,7 +815,7 @@ func (n *Node) Devices(ctx context.Context, probe bool) ([]Device, error) {
 	}
 	devs := Devices(ctx, st, p)
 	if probe { // the probe may have opened sessions: read their protocol now
-		if st2, err := n.lc.Status(ctx); err == nil {
+		if st2, err := n.lc.Status(ctx); err == nil && st2 != nil {
 			for i := range devs {
 				for _, ps := range st2.Peer {
 					if ps != nil && ps.PublicKey.String() == devs[i].NodeKey {
@@ -585,6 +830,12 @@ func (n *Node) Devices(ctx context.Context, probe bool) ([]Device, error) {
 
 // Doctor runs the assistant rules against the live network.
 func (n *Node) Doctor(ctx context.Context) ([]Finding, error) {
+	if n == nil || n.lc == nil {
+		return nil, errors.New("vpqn: node not initialized")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	st, err := n.lc.Status(ctx)
 	if err != nil {
 		return Doctor(DoctorInput{Now: time.Now()}), nil
@@ -593,7 +844,42 @@ func (n *Node) Doctor(ctx context.Context) ([]Finding, error) {
 	return Doctor(DoctorInput{Status: st, Devices: devs, Known: KnownKeys(filepath.Join(n.cfg.Dir, "events.jsonl")), Now: time.Now()}), nil
 }
 
+func validateAPIReason(raw []byte) (string, error) {
+	reason := strings.TrimSpace(string(raw))
+	if hasPathControlChar(reason) {
+		return "", errors.New("vpqn: heal reason contains control character")
+	}
+	if reason == "" {
+		return "asked", nil
+	}
+	return reason, nil
+}
+
+func validateFetchURL(raw []byte) (string, error) {
+	u := strings.TrimSpace(string(raw))
+	if hasPathControlChar(u) {
+		return "", errors.New("vpqn: fetch URL contains control character")
+	}
+	if !strings.HasPrefix(u, "http://") {
+		return "", errors.New("only http:// URLs on the network (use the PQ port for app-to-app)")
+	}
+	parsed, err := url.Parse(u)
+	if err != nil || parsed.Host == "" || parsed.User != nil {
+		return "", errors.New("vpqn: invalid fetch URL")
+	}
+	return u, nil
+}
+
 func (n *Node) servePQ() error {
+	if n == nil {
+		return errors.New("vpqn: node not initialized")
+	}
+	if n.cfg.PQPort <= 0 || n.cfg.PQPort > 65535 {
+		return fmt.Errorf("vpqn: invalid PQ port %d", n.cfg.PQPort)
+	}
+	if n.srv == nil {
+		return errors.New("vpqn: node not initialized")
+	}
 	ln, err := n.srv.Listen("tcp", fmt.Sprintf(":%d", n.cfg.PQPort))
 	if err != nil {
 		return err
@@ -612,17 +898,26 @@ func (n *Node) servePQ() error {
 }
 
 func (n *Node) handlePQ(c *tls.Conn) {
+	if n == nil || c == nil {
+		return
+	}
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(10 * time.Second))
 	if err := c.Handshake(); err != nil {
-		n.Log.Append(Event{Kind: "pq-refused", Data: map[string]string{"from": c.RemoteAddr().String(), "error": err.Error()}})
+		from := ""
+		if ra := c.RemoteAddr(); ra != nil {
+			from = ra.String()
+		}
+		n.Log.Append(Event{Kind: "pq-refused", Data: map[string]string{"from": from, "error": err.Error()}})
 		return
 	}
 	who := "unknown"
-	if w, err := n.lc.WhoIs(context.Background(), c.RemoteAddr().String()); err == nil && w.Node != nil {
-		who = w.Node.ComputedName
-		if w.UserProfile != nil && w.UserProfile.LoginName != "" {
-			who += " (" + w.UserProfile.LoginName + ")"
+	if n.lc != nil && c.RemoteAddr() != nil {
+		if w, err := n.lc.WhoIs(context.Background(), c.RemoteAddr().String()); err == nil && w != nil && w.Node != nil {
+			who = w.Node.ComputedName
+			if w.UserProfile != nil && w.UserProfile.LoginName != "" {
+				who += " (" + w.UserProfile.LoginName + ")"
+			}
 		}
 	}
 	cs := c.ConnectionState()
@@ -633,7 +928,17 @@ func (n *Node) handlePQ(c *tls.Conn) {
 }
 
 func (n *Node) watch(ctx context.Context) {
-	t := time.NewTicker(n.cfg.Interval)
+	if n == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	interval := n.cfg.Interval
+	if interval <= 0 {
+		interval = time.Minute
+	}
+	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
 		devs, err := n.Devices(ctx, false)
@@ -656,6 +961,12 @@ func (n *Node) watch(ctx context.Context) {
 }
 
 func (n *Node) serveAPI() error {
+	if n == nil {
+		return errors.New("vpqn: node not initialized")
+	}
+	if hasPathControlChar(n.cfg.APIAddr) {
+		return errors.New("vpqn: API address contains control character")
+	}
 	if !strings.HasPrefix(n.cfg.APIAddr, "127.0.0.1:") && !strings.HasPrefix(n.cfg.APIAddr, "[::1]:") {
 		return errors.New("vpqn: the local API must listen on loopback")
 	}
@@ -698,7 +1009,9 @@ func (n *Node) serveAPI() error {
 	// and the complete Content-Length-framed body is written and flushed before
 	// Left is closed (an embedder may exit immediately on Left).
 	mux.HandleFunc("POST /v1/leave", func(w http.ResponseWriter, r *http.Request) {
-		n.srv.Close() // the API listener stays up to answer
+		if n.srv != nil {
+			n.srv.Close() // the API listener stays up to answer
+		}
 		err := ForgetState(n.cfg.Dir)
 		var v any = map[string]bool{"left": err == nil}
 		status := http.StatusOK
@@ -725,10 +1038,14 @@ func (n *Node) serveAPI() error {
 		j(w, h, err)
 	})
 	mux.HandleFunc("POST /v1/heal", func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(io.LimitReader(r.Body, 200))
-		reason := strings.TrimSpace(string(b))
-		if reason == "" {
-			reason = "asked"
+		var b []byte
+		if r.Body != nil {
+			b, _ = io.ReadAll(io.LimitReader(r.Body, 200))
+		}
+		reason, rerr := validateAPIReason(b)
+		if rerr != nil {
+			j(w, nil, rerr)
+			return
 		}
 		err := n.Heal(r.Context(), reason)
 		j(w, map[string]bool{"healed": err == nil}, err)
@@ -739,7 +1056,10 @@ func (n *Node) serveAPI() error {
 	})
 	// Body: the exit node's id or name, or empty to turn it off.
 	mux.HandleFunc("POST /v1/exit-node", func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(io.LimitReader(r.Body, 300))
+		var b []byte
+		if r.Body != nil {
+			b, _ = io.ReadAll(io.LimitReader(r.Body, 300))
+		}
 		name, err := n.SetExitNode(r.Context(), strings.TrimSpace(string(b)))
 		j(w, map[string]any{"exit_node": name, "on": name != ""}, err)
 	})
@@ -758,7 +1078,10 @@ func (n *Node) serveAPI() error {
 		}, nil)
 	})
 	mux.HandleFunc("POST /v1/pqcheck", func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(io.LimitReader(r.Body, 512))
+		var b []byte
+		if r.Body != nil {
+			b, _ = io.ReadAll(io.LimitReader(r.Body, 512))
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
 		c, err := n.DialPQ(ctx, strings.TrimSpace(string(b)), "")
@@ -773,16 +1096,28 @@ func (n *Node) serveAPI() error {
 	// Clients reach devices through this: a GET to a device on the network,
 	// subject to the network's sharing rules (the ACL is enforced by the peers).
 	mux.HandleFunc("POST /v1/fetch", func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(io.LimitReader(r.Body, 2048))
-		u := strings.TrimSpace(string(b))
-		if !strings.HasPrefix(u, "http://") {
-			j(w, nil, errors.New("only http:// URLs on the network (use the PQ port for app-to-app)"))
+		var b []byte
+		if r.Body != nil {
+			b, _ = io.ReadAll(io.LimitReader(r.Body, 2048))
+		}
+		u, uerr := validateFetchURL(b)
+		if uerr != nil {
+			j(w, nil, uerr)
+			return
+		}
+		hc := n.HTTPClient()
+		if hc == nil {
+			j(w, nil, errors.New("vpqn: node not initialized"))
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
-		req, _ := http.NewRequestWithContext(ctx, "GET", u, nil)
-		resp, err := n.HTTPClient().Do(req)
+		req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
+		if err != nil {
+			j(w, nil, fmt.Errorf("invalid url: %w", err))
+			return
+		}
+		resp, err := hc.Do(req)
 		if err != nil {
 			j(w, nil, err)
 			return
@@ -792,8 +1127,7 @@ func (n *Node) serveAPI() error {
 		j(w, map[string]any{"status": resp.StatusCode, "body": string(body)}, nil)
 	})
 	auth := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if subtle.ConstantTimeCompare([]byte(got), []byte(n.token)) != 1 {
+		if !isBearerAuthorized(r.Header.Get("Authorization"), n.token) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
@@ -806,9 +1140,17 @@ func (n *Node) serveAPI() error {
 // Close leaves the network (the node stays registered unless Ephemeral).
 // Calling it again is a no-op.
 func (n *Node) Close() error {
-	n.closeOnce.Do(func() { close(n.closed) })
+	if n == nil {
+		return nil
+	}
+	if n.closed != nil {
+		n.closeOnce.Do(func() { close(n.closed) })
+	}
 	if n.api != nil {
 		n.api.Close()
+	}
+	if n.srv == nil {
+		return nil
 	}
 	if err := n.srv.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 		return err
@@ -830,6 +1172,9 @@ var (
 var envMu sync.Mutex
 
 func processEnv(dir string) error {
+	if strings.TrimSpace(dir) == "" || hasPathControlChar(dir) {
+		return errors.New("vpqn: invalid state directory for logs")
+	}
 	envMu.Lock()
 	defer envMu.Unlock()
 	os.Setenv("TS_NO_LOGS_NO_SUPPORT", "true") // never send logs to Tailscale Inc
@@ -852,15 +1197,27 @@ func processEnv(dir string) error {
 // the node and LoggedOut. A coordinator outage sends neither, so cached
 // restarts through an outage keep working.
 func (n *Node) watchLogout(ctx context.Context) {
-	t := time.NewTicker(logoutEvery)
+	if n == nil || n.lc == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	every := logoutEvery
+	if every <= 0 {
+		every = 2 * time.Second
+	}
+	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
-		if st, err := n.lc.Status(ctx); err == nil && (st.AuthURL != "" || st.BackendState == ipn.NeedsLogin.String()) {
+		if st, err := n.lc.Status(ctx); err == nil && st != nil && (st.AuthURL != "" || st.BackendState == ipn.NeedsLogin.String()) {
 			if n.Log != nil {
 				n.Log.Append(Event{Kind: "logged-out", Data: map[string]string{"why": "the coordinator asked this device to log in again"}})
 			}
 			n.Close()
-			n.logoutOnce.Do(func() { close(n.LoggedOut) })
+			if n.LoggedOut != nil {
+				n.logoutOnce.Do(func() { close(n.LoggedOut) })
+			}
 			return
 		}
 		select {
@@ -881,12 +1238,18 @@ var logoutEvery = 2 * time.Second
 // It runs only for restarts from saved state with no key; first joins (keyed
 // or interactive sign-in) are never cut short.
 func watchNeedsLogin(ctx context.Context, srv *tsnet.Server, stop context.CancelCauseFunc) {
+	if srv == nil || stop == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	lc, err := srv.LocalClient()
-	if err != nil {
+	if err != nil || lc == nil {
 		return
 	}
 	w, err := lc.WatchIPNBus(ctx, ipn.NotifyInitialState)
-	if err != nil {
+	if err != nil || w == nil {
 		return
 	}
 	defer w.Close()

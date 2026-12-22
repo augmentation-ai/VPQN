@@ -187,13 +187,16 @@ func inList(list []string, v string) bool {
 }
 
 func (g *Grant) maxTTL() time.Duration {
-	if g.MaxTTL <= 0 || g.MaxTTL > capability.MaxTokenTTL {
+	if g == nil || g.MaxTTL <= 0 || g.MaxTTL > capability.MaxTokenTTL {
 		return capability.MaxTokenTTL
 	}
 	return g.MaxTTL
 }
 
 func (g *Grant) allowsScopes(scopes []string) bool {
+	if g == nil {
+		return false
+	}
 	for _, sc := range scopes {
 		if !inList(g.Scopes, sc) {
 			return false
@@ -212,8 +215,18 @@ func validateGrants(grants []Grant) error {
 	seen := map[string]bool{}
 	for i := range grants {
 		g := &grants[i]
+		for j := 0; j < len(g.Name); j++ {
+			if g.Name[j] < 0x20 || g.Name[j] == 0x7f {
+				return fmt.Errorf("%w: grant name contains control character", ErrBadGrant)
+			}
+		}
 		if len(g.Token) < 16 {
 			return fmt.Errorf("%w: grant %q bearer token must be at least 16 bytes", ErrBadGrant, g.Name)
+		}
+		for j := 0; j < len(g.Token); j++ {
+			if g.Token[j] <= 0x20 || g.Token[j] >= 0x7f {
+				return fmt.Errorf("%w: grant %q bearer token must not contain whitespace, non-ASCII, or control characters", ErrBadGrant, g.Name)
+			}
 		}
 		if seen[g.Token] {
 			return fmt.Errorf("%w: grant %q reuses another grant's bearer token", ErrBadGrant, g.Name)
@@ -227,10 +240,28 @@ func validateGrants(grants []Grant) error {
 				return fmt.Errorf("%w: grant %q node id %q: %v", ErrBadGrant, g.Name, n, err)
 			}
 		}
+		for _, p := range g.Principals {
+			if strings.TrimSpace(p) == "" {
+				return fmt.Errorf("%w: grant %q principal must not be empty", ErrBadGrant, g.Name)
+			}
+			for j := 0; j < len(p); j++ {
+				if p[j] < 0x20 || p[j] == 0x7f {
+					return fmt.Errorf("%w: grant %q principal contains control character", ErrBadGrant, g.Name)
+				}
+			}
+		}
+		if g.MaxTTL < 0 || g.MaxTTL > capability.MaxTokenTTL {
+			return fmt.Errorf("%w: grant %q max TTL must be in [0, %v]", ErrBadGrant, g.Name, capability.MaxTokenTTL)
+		}
+		seenScopes := make(map[string]struct{}, len(g.Scopes))
 		for _, sc := range g.Scopes {
 			if !capability.IsValidScope(sc) {
 				return fmt.Errorf("%w: grant %q unknown scope %q", ErrBadGrant, g.Name, sc)
 			}
+			if _, dup := seenScopes[sc]; dup {
+				return fmt.Errorf("%w: grant %q duplicate scope %q", ErrBadGrant, g.Name, sc)
+			}
+			seenScopes[sc] = struct{}{}
 		}
 	}
 	return nil
@@ -257,7 +288,12 @@ type promptState struct {
 
 func validateUnixPathNoSymlink(sockPath string) error {
 	if sockPath == "" || !filepath.IsAbs(sockPath) {
-		return errors.New("vault: unix socket path must be absolute")
+		return errors.New("vault: unix socket path must be absolute without control characters")
+	}
+	for i := 0; i < len(sockPath); i++ {
+		if sockPath[i] < 0x20 || sockPath[i] == 0x7f {
+			return errors.New("vault: unix socket path must be absolute without control characters")
+		}
 	}
 	dir := filepath.Dir(sockPath)
 	fi, err := os.Lstat(dir)
@@ -283,9 +319,17 @@ func validateUnixPathNoSymlink(sockPath string) error {
 // ValidateLoopbackURL ensures the broker URL is plain http strictly targeting 127.0.0.1 or ::1 (https is refused:
 // ErrHTTPSUnsupported).
 func ValidateLoopbackURL(rawURL string) (*url.URL, error) {
+	for i := 0; i < len(rawURL); i++ {
+		if rawURL[i] < 0x20 || rawURL[i] == 0x7f {
+			return nil, fmt.Errorf("%w: control character in URL", ErrNonLoopback)
+		}
+	}
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, err
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return nil, fmt.Errorf("%w: query and fragment not allowed", ErrNonLoopback)
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return nil, fmt.Errorf("%w: unsupported scheme %q", ErrNonLoopback, u.Scheme)
@@ -331,9 +375,25 @@ func StartUnix(sockPath string, cfg ServerConfig) (*Server, error) {
 
 // StartLoopback starts the vault broker on exactly 127.0.0.1:<port> or [::1]:<port>.
 func StartLoopback(listenAddr string, cfg ServerConfig) (*Server, error) {
-	host, _, err := net.SplitHostPort(listenAddr)
+	if strings.TrimSpace(listenAddr) == "" {
+		return nil, errors.New("vault: listen address is empty")
+	}
+	for i := 0; i < len(listenAddr); i++ {
+		if listenAddr[i] < 0x20 || listenAddr[i] == 0x7f {
+			return nil, errors.New("vault: listen address contains control character")
+		}
+	}
+	host, portStr, err := net.SplitHostPort(listenAddr)
 	if err != nil {
 		return nil, err
+	}
+	if portStr == "" {
+		return nil, fmt.Errorf("vault: invalid listen port %q", portStr)
+	}
+	for i := 0; i < len(portStr); i++ {
+		if portStr[i] < '0' || portStr[i] > '9' {
+			return nil, fmt.Errorf("vault: invalid listen port %q", portStr)
+		}
 	}
 	if !netaddr.IsStrictLoopbackHost(host) {
 		return nil, fmt.Errorf("%w: %q", ErrNonLoopback, listenAddr)
@@ -395,14 +455,27 @@ func startWithListener(ln net.Listener, unixPath string, cfg ServerConfig) (*Ser
 
 // Addr returns the listening address or Unix socket path.
 func (s *Server) Addr() string {
+	if s == nil {
+		return ""
+	}
 	if s.unixPath != "" {
 		return s.unixPath
 	}
-	return s.ln.Addr().String()
+	if s.ln == nil {
+		return ""
+	}
+	addr := s.ln.Addr()
+	if addr == nil {
+		return ""
+	}
+	return addr.String()
 }
 
 // Receipts returns a copy of accepted audit receipts.
 func (s *Server) Receipts() []audit.Entry {
+	if s == nil {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make([]audit.Entry, len(s.receipts))
@@ -412,9 +485,15 @@ func (s *Server) Receipts() []audit.Entry {
 
 // Close shuts down the vault broker and cleans up any Unix socket file.
 func (s *Server) Close() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	err := s.httpSrv.Shutdown(ctx)
+	if s == nil {
+		return nil
+	}
+	var err error
+	if s.httpSrv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		err = s.httpSrv.Shutdown(ctx)
+	}
 	if s.unixPath != "" {
 		_ = os.Remove(s.unixPath)
 	}
@@ -422,6 +501,9 @@ func (s *Server) Close() error {
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
+	if w == nil {
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(v)
@@ -429,6 +511,17 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 func (s *Server) withMethodAuth(method string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if w == nil {
+			return
+		}
+		if s == nil || next == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "vault not initialized"})
+			return
+		}
+		if r == nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
+			return
+		}
 		if r.Method != method {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": method + " required"})
 			return
@@ -452,6 +545,9 @@ func (s *Server) withMethodAuth(method string, next http.HandlerFunc) http.Handl
 }
 
 func grantFrom(r *http.Request) *Grant {
+	if r == nil {
+		return nil
+	}
 	g, _ := r.Context().Value(grantCtxKey{}).(*Grant)
 	return g
 }
@@ -461,6 +557,12 @@ func deny(w http.ResponseWriter, why string) {
 }
 
 func decodeBounded(r *http.Request, dst any) error {
+	if r == nil || r.Body == nil {
+		return errors.New("vault: request body is missing")
+	}
+	if dst == nil {
+		return errors.New("vault: decode destination is nil")
+	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, MaxBodyBytes+1))
 	if err != nil {
 		return err
@@ -468,9 +570,87 @@ func decodeBounded(r *http.Request, dst any) error {
 	if len(raw) > MaxBodyBytes {
 		return ErrResponseTooLarge
 	}
+	chk := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := chk.Token()
+	if err != nil {
+		return err
+	}
+	if err := scanVaultJSONNoDup(chk, tok); err != nil {
+		return err
+	}
+	if extra, err := chk.Token(); err != io.EOF {
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("unexpected trailing JSON token %v", extra)
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	return dec.Decode(dst)
+}
+
+const maxVaultJSONDepth = 64
+
+func scanVaultJSONNoDup(dec *json.Decoder, tok json.Token) error {
+	return scanVaultJSONNoDupDepth(dec, tok, 0)
+}
+
+func scanVaultJSONNoDupDepth(dec *json.Decoder, tok json.Token, depth int) error {
+	if depth > maxVaultJSONDepth {
+		return fmt.Errorf("JSON nesting depth exceeds maximum %d", maxVaultJSONDepth)
+	}
+	d, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch d {
+	case '{':
+		seen := make(map[string]struct{})
+		seenFold := make(map[string]struct{})
+		for dec.More() {
+			kt, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			k, ok := kt.(string)
+			if !ok {
+				return errors.New("expected string JSON key")
+			}
+			if _, dup := seen[k]; dup {
+				return fmt.Errorf("duplicate JSON key %q", k)
+			}
+			lk := strings.ToLower(k)
+			if _, dup := seenFold[lk]; dup {
+				return fmt.Errorf("duplicate JSON key (case-folded) %q", k)
+			}
+			seen[k] = struct{}{}
+			seenFold[lk] = struct{}{}
+			vt, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			if err := scanVaultJSONNoDupDepth(dec, vt, depth+1); err != nil {
+				return err
+			}
+		}
+		if _, err := dec.Token(); err != nil {
+			return err
+		}
+	case '[':
+		for dec.More() {
+			vt, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			if err := scanVaultJSONNoDupDepth(dec, vt, depth+1); err != nil {
+				return err
+			}
+		}
+		if _, err := dec.Token(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 const helloLabel = "augshell-vault-hello/1"
@@ -519,11 +699,34 @@ const (
 )
 
 func (s *Server) handleHello(w http.ResponseWriter, r *http.Request) {
+	if w == nil {
+		return
+	}
+	if s == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "vault not initialized"})
+		return
+	}
+	if r == nil || r.URL == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
+		return
+	}
 	if r.Method != http.MethodGet {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "GET required"})
 		return
 	}
-	nonce, err := hex.DecodeString(r.URL.Query().Get("n"))
+	rawNonce := r.URL.Query().Get("n")
+	if len(rawNonce)%2 != 0 || len(rawNonce) < 32 || len(rawNonce) > 128 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "n must be 16-64 random bytes in lowercase hex"})
+		return
+	}
+	for i := 0; i < len(rawNonce); i++ {
+		c := rawNonce[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "n must be 16-64 random bytes in lowercase hex"})
+			return
+		}
+	}
+	nonce, err := hex.DecodeString(rawNonce)
 	if err != nil || len(nonce) < 16 || len(nonce) > 64 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "n must be 16-64 random bytes in hex"})
 		return
@@ -547,6 +750,13 @@ func (s *Server) handleHello(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCAInfo(w http.ResponseWriter, _ *http.Request) {
+	if w == nil {
+		return
+	}
+	if s == nil || s.cfg.CA == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "vault CA not initialized"})
+		return
+	}
 	resp := CAInfoResponse{
 		CACertPEM: string(s.cfg.CA.ExportCertPEM()),
 		BioKeyID:  s.cfg.BioKeyID,
@@ -562,8 +772,15 @@ func (s *Server) handleCAInfo(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleIssueToken(w http.ResponseWriter, r *http.Request) {
-	if len(s.cfg.IssuerPriv) != ed25519.PrivateKeySize {
+	if w == nil {
+		return
+	}
+	if s == nil || len(s.cfg.IssuerPriv) != ed25519.PrivateKeySize {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "capability issuer not configured"})
+		return
+	}
+	if r == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing request"})
 		return
 	}
 	var req IssueTokenRequest
@@ -600,7 +817,11 @@ func (s *Server) handleIssueToken(w http.ResponseWriter, r *http.Request) {
 	if ttl == 0 {
 		ttl = g.maxTTL()
 	}
-	tok, err := capability.Mint(s.cfg.IssuerPriv, req.Principal, req.NodeID, req.TargetNodeID, req.Scopes, s.cfg.NowFn(), ttl)
+	nowFn := s.cfg.NowFn
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	tok, err := capability.Mint(s.cfg.IssuerPriv, req.Principal, req.NodeID, req.TargetNodeID, req.Scopes, nowFn(), ttl)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -609,6 +830,17 @@ func (s *Server) handleIssueToken(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMintCert(w http.ResponseWriter, r *http.Request) {
+	if w == nil {
+		return
+	}
+	if s == nil || s.cfg.CA == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "vault CA not initialized"})
+		return
+	}
+	if r == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing request"})
+		return
+	}
 	var req MintCertRequest
 	if err := decodeBounded(r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -654,6 +886,17 @@ func (s *Server) handleMintCert(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleBiometricApprove(w http.ResponseWriter, r *http.Request) {
+	if w == nil {
+		return
+	}
+	if s == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "vault server not initialized"})
+		return
+	}
+	if r == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing request"})
+		return
+	}
 	var req BiometricApproveRequest
 	if err := decodeBounded(r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -701,8 +944,12 @@ func (s *Server) handleBiometricApprove(w http.ResponseWriter, r *http.Request) 
 	if ttl == 0 {
 		ttl = ceiling // omitted: the shorter of the biometric maximum and this grant's cap
 	}
-	if !isHex64(strings.ToLower(strings.TrimSpace(req.TargetSHA256))) {
+	if !isStrictLowerHex64(req.TargetSHA256) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": biometric.ErrInvalidHash.Error()})
+		return
+	}
+	if hasControlChar(req.Reason) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "biometric reason contains control character"})
 		return
 	}
 	if s.cfg.Approver == nil {
@@ -719,6 +966,10 @@ func (s *Server) handleBiometricApprove(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": ErrBiometricDenied.Error()})
 		return
 	}
+	nowFn := s.cfg.NowFn
+	if nowFn == nil {
+		nowFn = time.Now
+	}
 	assertion, err := biometric.Sign(
 		s.cfg.BioPriv,
 		s.cfg.BioKeyID,
@@ -726,7 +977,7 @@ func (s *Server) handleBiometricApprove(w http.ResponseWriter, r *http.Request) 
 		req.CallerNodeID,
 		req.TargetNodeID,
 		req.TargetSHA256,
-		s.cfg.NowFn(),
+		nowFn(),
 		ttl,
 	)
 	if err != nil {
@@ -745,6 +996,28 @@ func ttlFromSeconds(sec int, max time.Duration) (time.Duration, bool) {
 	return time.Duration(sec) * time.Second, true
 }
 
+func hasControlChar(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func isStrictLowerHex64(v string) bool {
+	if len(v) != 64 {
+		return false
+	}
+	for i := 0; i < 64; i++ {
+		c := v[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
 func isHex64(v string) bool {
 	if len(v) != 64 {
 		return false
@@ -755,6 +1028,9 @@ func isHex64(v string) bool {
 
 // acquirePrompt allows one in-flight biometric prompt per grant and at most ApproveMax prompts per ApproveWindow.
 func (s *Server) acquirePrompt(g *Grant) bool {
+	if s == nil || g == nil {
+		return false
+	}
 	max, win := s.cfg.ApproveMax, s.cfg.ApproveWindow
 	if max <= 0 {
 		max = DefaultApproveMax
@@ -762,9 +1038,16 @@ func (s *Server) acquirePrompt(g *Grant) bool {
 	if win <= 0 {
 		win = DefaultApproveWindow
 	}
-	now := s.cfg.NowFn()
+	nowFn := s.cfg.NowFn
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.prompts == nil {
+		s.prompts = map[*Grant]*promptState{}
+	}
 	st := s.prompts[g]
 	if st == nil {
 		st = &promptState{}
@@ -775,7 +1058,7 @@ func (s *Server) acquirePrompt(g *Grant) bool {
 	}
 	keep := st.recent[:0]
 	for _, t := range st.recent {
-		if now.Sub(t) < win {
+		if !now.Before(t) && now.Sub(t) < win {
 			keep = append(keep, t)
 		}
 	}
@@ -789,6 +1072,9 @@ func (s *Server) acquirePrompt(g *Grant) bool {
 }
 
 func (s *Server) releasePrompt(g *Grant) {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
 	if st := s.prompts[g]; st != nil {
 		st.inflight = false
@@ -797,12 +1083,22 @@ func (s *Server) releasePrompt(g *Grant) {
 }
 
 func (s *Server) handleAuditReceipt(w http.ResponseWriter, r *http.Request) {
+	if w == nil {
+		return
+	}
+	if s == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "vault not initialized"})
+		return
+	}
 	var entry audit.Entry
 	if err := decodeBounded(r, &entry); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	if entry.Seq == 0 || len(entry.Hash) != 64 || entry.Decision == "" {
+	if entry.Seq == 0 || !isStrictLowerHex64(entry.Hash) || strings.TrimSpace(entry.Decision) == "" || hasControlChar(entry.Decision) ||
+		hasControlChar(entry.CallerNodeID) || hasControlChar(entry.TargetNodeID) || hasControlChar(entry.Principal) ||
+		hasControlChar(entry.Scope) || hasControlChar(entry.Action) || hasControlChar(entry.BiometricID) ||
+		hasControlChar(entry.Reason) || (entry.PrevHash != "" && !isStrictLowerHex64(entry.PrevHash)) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid audit receipt"})
 		return
 	}
@@ -835,6 +1131,9 @@ type Client struct {
 // bytes, so a hostile peer cannot make the client buffer an unbounded header before the proof is checked. Bytes read
 // past the blank line (the start of the body) are returned with the header.
 func readBoundedHeader(r io.Reader, max int) ([]byte, error) {
+	if r == nil {
+		return nil, errors.New("vault: nil reader")
+	}
 	buf := make([]byte, 0, 1024)
 	chunk := make([]byte, 512)
 	for {
@@ -863,6 +1162,12 @@ func readBoundedHeader(r io.Reader, max int) ([]byte, error) {
 // written. It runs inside the transport's dial, so it covers every new connection, including a reconnect after the
 // broker restarted (a squatter that took the port or path gets nothing). Only a random nonce is sent.
 func (c *Client) helloOnConn(ctx context.Context, conn net.Conn) error {
+	if c == nil || conn == nil {
+		return ErrServerAuth
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
 	defer stop()
 	if dl, ok := ctx.Deadline(); ok {
@@ -896,11 +1201,24 @@ func (c *Client) helloOnConn(ctx context.Context, conn net.Conn) error {
 	if err != nil || resp.StatusCode != http.StatusOK || len(body) > helloMaxBodyBytes || br.Buffered() != 0 {
 		return ErrServerAuth
 	}
+	chk := json.NewDecoder(bytes.NewReader(body))
+	tok, terr := chk.Token()
+	if terr != nil || scanVaultJSONNoDup(chk, tok) != nil {
+		return ErrServerAuth
+	}
+	if _, eerr := chk.Token(); eerr != io.EOF {
+		return ErrServerAuth
+	}
 	var hr HelloResponse
-	if json.Unmarshal(body, &hr) != nil || len(hr.Proofs) == 0 || len(hr.Proofs) > helloMaxProofs {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&hr) != nil || len(hr.Proofs) == 0 || len(hr.Proofs) > helloMaxProofs {
 		return ErrServerAuth
 	}
 	la, ra := conn.LocalAddr(), conn.RemoteAddr()
+	if la == nil || ra == nil {
+		return ErrServerAuth
+	}
 	binding := helloBinding(ra.Network(), la.String(), ra.String())
 	want := helloProof(c.bearerToken, nonce, binding)
 	ok := false
@@ -921,6 +1239,14 @@ var peerUIDFn = peerUID
 // checkSocketLocation requires the socket and its directory to belong to the caller or root and to be writable by
 // nobody else, so another local user cannot replace the socket path.
 func checkSocketLocation(sockPath string) error {
+	if strings.TrimSpace(sockPath) == "" {
+		return ErrSocketLocation
+	}
+	for i := 0; i < len(sockPath); i++ {
+		if sockPath[i] < 0x20 || sockPath[i] == 0x7f {
+			return ErrSocketLocation
+		}
+	}
 	dir, err := os.Lstat(filepath.Dir(sockPath))
 	if err != nil {
 		return err
@@ -948,8 +1274,23 @@ func trustedEntry(fi os.FileInfo) bool {
 	return (u == euidFn() || u == 0) && fi.Mode().Perm()&0o022 == 0
 }
 
+func validateClientBearerToken(tok string) error {
+	if strings.TrimSpace(tok) == "" {
+		return errors.New("vault: bearer token is empty")
+	}
+	for i := 0; i < len(tok); i++ {
+		if tok[i] <= 0x20 || tok[i] >= 0x7f {
+			return errors.New("vault: bearer token contains invalid whitespace, non-ASCII, or control character")
+		}
+	}
+	return nil
+}
+
 // NewUnixClient creates a vault broker client bound to a verified AF_UNIX socket.
 func NewUnixClient(sockPath, bearerToken string) (*Client, error) {
+	if err := validateClientBearerToken(bearerToken); err != nil {
+		return nil, err
+	}
 	if err := validateUnixPathNoSymlink(sockPath); err != nil {
 		return nil, err
 	}
@@ -1000,6 +1341,9 @@ func NewUnixClient(sockPath, bearerToken string) (*Client, error) {
 
 // NewLoopbackClient creates a vault broker client strictly targeting 127.0.0.1 / ::1.
 func NewLoopbackClient(rawURL, bearerToken string) (*Client, error) {
+	if err := validateClientBearerToken(bearerToken); err != nil {
+		return nil, err
+	}
 	u, err := ValidateLoopbackURL(rawURL)
 	if err != nil {
 		return nil, err
@@ -1030,7 +1374,41 @@ func NewLoopbackClient(rawURL, bearerToken string) (*Client, error) {
 	return c, nil
 }
 
+func unmarshalStrictVaultJSON(raw []byte, dst any) error {
+	chk := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := chk.Token()
+	if err != nil {
+		return err
+	}
+	if err := scanVaultJSONNoDup(chk, tok); err != nil {
+		return err
+	}
+	if extra, err := chk.Token(); err != io.EOF {
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("unexpected trailing JSON token %v", extra)
+	}
+	return json.Unmarshal(raw, dst)
+}
+
 func (c *Client) doJSON(ctx context.Context, method, path string, reqBody, respOut any) error {
+	if c == nil || c.httpClient == nil {
+		return errors.New("vault: client not initialized")
+	}
+	if strings.TrimSpace(method) == "" {
+		return errors.New("vault: HTTP method is empty")
+	}
+	for _, s := range []string{method, path, c.bearerToken} {
+		for i := 0; i < len(s); i++ {
+			if s[i] < 0x20 || s[i] == 0x7f {
+				return errors.New("vault: control character in request parameter")
+			}
+		}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var bodyReader io.Reader
 	if reqBody != nil {
 		rawReq, err := json.Marshal(reqBody)
@@ -1051,6 +1429,9 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody, respO
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {
 		return err
+	}
+	if resp == nil || resp.Body == nil {
+		return errors.New("vault: empty HTTP response")
 	}
 	defer resp.Body.Close()
 
@@ -1074,7 +1455,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody, respO
 		}
 		return fmt.Errorf("vault: HTTP %d: %s", resp.StatusCode, errPayload.Error)
 	}
-	return json.Unmarshal(body, respOut)
+	return unmarshalStrictVaultJSON(body, respOut)
 }
 
 func (c *Client) postJSON(ctx context.Context, path string, reqBody, respOut any) error {
@@ -1083,6 +1464,15 @@ func (c *Client) postJSON(ctx context.Context, path string, reqBody, respOut any
 
 // MintTLSCert fetches a fresh 5-15m ephemeral X.509 certificate + key pair.
 func (c *Client) MintTLSCert(ctx context.Context, nodeID string, ttl time.Duration, scopes []string) (tls.Certificate, *x509.Certificate, error) {
+	if err := cert.ValidateNodeID(nodeID); err != nil {
+		return tls.Certificate{}, nil, err
+	}
+	if c == nil || c.httpClient == nil {
+		return tls.Certificate{}, nil, errors.New("vault: client not initialized")
+	}
+	if ttl < time.Second || ttl > cert.MaxTTL || ttl%time.Second != 0 {
+		return tls.Certificate{}, nil, fmt.Errorf("vault: invalid certificate TTL %v (must be whole seconds within [1s, %v])", ttl, cert.MaxTTL)
+	}
 	var resp MintCertResponse
 	err := c.postJSON(ctx, PathMintCert, MintCertRequest{
 		NodeID:     nodeID,
@@ -1100,8 +1490,32 @@ func (c *Client) MintTLSCert(ctx context.Context, nodeID string, ttl time.Durati
 	if err != nil {
 		return tls.Certificate{}, nil, err
 	}
+	if err := validateMintedLeaf(leaf, nodeID); err != nil {
+		return tls.Certificate{}, nil, err
+	}
 	pair.Leaf = leaf
 	return pair, leaf, nil
+}
+
+func validateMintedLeaf(leaf *x509.Certificate, expectedNodeID string) error {
+	if leaf == nil {
+		return errors.New("vault: minted certificate leaf is nil")
+	}
+	if leaf.IsCA {
+		return errors.New("vault: minted certificate must not be a CA")
+	}
+	life := leaf.NotAfter.Sub(leaf.NotBefore)
+	if life < time.Second || life > cert.MaxTTL {
+		return fmt.Errorf("vault: minted certificate lifetime %v out of bounds [1s, %v]", life, cert.MaxTTL)
+	}
+	gotID, err := cert.ExtractNodeID(leaf)
+	if err != nil {
+		return err
+	}
+	if gotID != expectedNodeID {
+		return fmt.Errorf("vault: minted certificate node mismatch: got %q want %q", gotID, expectedNodeID)
+	}
+	return nil
 }
 
 // RequestBiometricStepUp requests a 60-second single-use hardware assertion.
@@ -1155,6 +1569,9 @@ func pemDER(b []byte) ([]byte, error) {
 // The pins, not the vault, are what the caller then uses. A vault that advertises a different CA, issuer key or
 // biometric key than the pinned one is refused fail-closed (rotation needs the operator to update the pins).
 func (c *Client) FetchVerifiedCAInfo(ctx context.Context, pins TrustPins) (CAInfoResponse, error) {
+	if c == nil || c.httpClient == nil {
+		return CAInfoResponse{}, errors.New("vault: client not initialized")
+	}
 	if len(pins.CACertPEM) == 0 {
 		return CAInfoResponse{}, errors.New("vault: a pinned CA certificate (--ca-cert) is required")
 	}
@@ -1174,12 +1591,18 @@ func (c *Client) FetchVerifiedCAInfo(ctx context.Context, pins TrustPins) (CAInf
 		return CAInfoResponse{}, fmt.Errorf("%w: CA certificate", ErrTrustMismatch)
 	}
 	if info.IssuerPubHex != "" {
+		if !isStrictLowerHex64(info.IssuerPubHex) {
+			return CAInfoResponse{}, fmt.Errorf("%w: capability issuer key", ErrTrustMismatch)
+		}
 		b, err := hex.DecodeString(info.IssuerPubHex)
 		if err != nil || subtle.ConstantTimeCompare(b, pins.IssuerPub) != 1 {
 			return CAInfoResponse{}, fmt.Errorf("%w: capability issuer key", ErrTrustMismatch)
 		}
 	}
 	if len(pins.BioPub) == ed25519.PublicKeySize && info.BioPubHex != "" {
+		if !isStrictLowerHex64(info.BioPubHex) {
+			return CAInfoResponse{}, fmt.Errorf("%w: biometric key", ErrTrustMismatch)
+		}
 		b, err := hex.DecodeString(info.BioPubHex)
 		if err != nil || subtle.ConstantTimeCompare(b, pins.BioPub) != 1 {
 			return CAInfoResponse{}, fmt.Errorf("%w: biometric key", ErrTrustMismatch)
@@ -1244,6 +1667,12 @@ func NewAutoRotator(ctx context.Context, client *Client, ca *cert.CA, nodeID str
 	if ca == nil {
 		return nil, errors.New("vault: a pinned CA is required to verify minted certificates")
 	}
+	if err := cert.ValidateNodeID(nodeID); err != nil {
+		return nil, err
+	}
+	if ttl < cert.MinTTL || ttl > cert.MaxTTL {
+		return nil, cert.ErrTTLOutOfRange
+	}
 	if renewLead <= 0 || renewLead >= ttl {
 		renewLead = cert.DefaultRenewBy
 		if renewLead >= ttl {
@@ -1266,6 +1695,12 @@ func NewAutoRotator(ctx context.Context, client *Client, ca *cert.CA, nodeID str
 }
 
 func (r *AutoRotator) rotateLocked(ctx context.Context) error {
+	if r == nil || r.client == nil || r.ca == nil {
+		return errors.New("vault: rotator not initialized")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	pair, leaf, err := r.client.MintTLSCert(ctx, r.nodeID, r.ttl, r.scopes)
 	if err != nil {
 		return err
@@ -1282,7 +1717,14 @@ func (r *AutoRotator) rotateLocked(ctx context.Context) error {
 
 // GetCertificate returns the cached ephemeral cert or renews it cleanly before expiry.
 func (r *AutoRotator) GetCertificate() (*tls.Certificate, error) {
-	now := r.nowFn().UTC()
+	if r == nil || r.client == nil || r.ca == nil {
+		return nil, errors.New("vault: rotator not initialized")
+	}
+	nowFn := r.nowFn
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn().UTC()
 	r.mu.RLock()
 	need := r.leaf == nil || now.After(r.leaf.NotAfter.Add(-r.renewLead))
 	if !need {
@@ -1294,7 +1736,7 @@ func (r *AutoRotator) GetCertificate() (*tls.Certificate, error) {
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	now = r.nowFn().UTC()
+	now = nowFn().UTC()
 	if r.leaf == nil || now.After(r.leaf.NotAfter.Add(-r.renewLead)) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -1313,6 +1755,9 @@ func (r *AutoRotator) GetCertificate() (*tls.Certificate, error) {
 
 // Rotations returns how many certificates this vault rotator has minted.
 func (r *AutoRotator) Rotations() int {
+	if r == nil {
+		return 0
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.rotations

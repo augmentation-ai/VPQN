@@ -11,6 +11,8 @@ import (
 	"syscall"
 )
 
+var getsockoptUcredFn = syscall.GetsockoptUcred
+
 // peerUID returns the uid of the process on the other end of an AF_UNIX connection (SO_PEERCRED), read from the
 // kernel for this very connection.
 func peerUID(c net.Conn) (int, error) {
@@ -25,12 +27,15 @@ func peerUID(c net.Conn) (int, error) {
 	var cred *syscall.Ucred
 	var cerr error
 	if err := sc.Control(func(fd uintptr) {
-		cred, cerr = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
+		cred, cerr = getsockoptUcredFn(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
 	}); err != nil {
 		return 0, err
 	}
 	if cerr != nil {
 		return 0, cerr
+	}
+	if cred == nil {
+		return 0, errors.New("vault: kernel returned nil peer credential")
 	}
 	return int(cred.Uid), nil
 }

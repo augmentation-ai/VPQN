@@ -27,7 +27,10 @@ var (
 	bootstrapOnce sync.Once
 )
 
-var cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
+var (
+	cgnatPrefix     = netip.PrefixFrom(netip.AddrFrom4([4]byte{100, 64, 0, 0}), 10)
+	ipv4BroadcastIP = netip.AddrFrom4([4]byte{255, 255, 255, 255})
+)
 
 // SetSocketProtector registers (or clears, when nil) the OS socket protector.
 // Call this BEFORE StartWithTun so initial control/DERP dials are protected.
@@ -44,6 +47,9 @@ func SetSocketProtector(p SocketProtector) {
 }
 
 func protectFD(fd int) error {
+	if fd < 0 {
+		return errors.New("vpqn: invalid negative socket fd")
+	}
 	protectMu.RLock()
 	p := protector
 	protectMu.RUnlock()
@@ -69,29 +75,37 @@ func SetBootstrapDNS(serversCSV string) {
 	refreshBootstrapResolver()
 }
 
+const (
+	maxBootstrapDNS       = 16
+	maxBootstrapDNSRawLen = 4096
+)
+
 func parseBootstrapDNS(raw string) []netip.Addr {
-	if strings.TrimSpace(raw) == "" {
+	if len(raw) > maxBootstrapDNSRawLen || strings.TrimSpace(raw) == "" {
 		return nil
 	}
 	fields := strings.FieldsFunc(raw, func(r rune) bool {
 		return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
 	})
 	seen := make(map[netip.Addr]struct{}, len(fields))
-	out := make([]netip.Addr, 0, len(fields))
+	out := make([]netip.Addr, 0, min(len(fields), maxBootstrapDNS))
 	for _, f := range fields {
+		if len(out) >= maxBootstrapDNS {
+			break
+		}
 		f = strings.TrimSpace(f)
 		if f == "" {
 			continue
 		}
 		addr, err := netip.ParseAddr(f)
-		if err != nil {
+		if err != nil || addr.Zone() != "" {
 			continue
 		}
 		addr = addr.Unmap()
 		if addr.IsLoopback() || addr.IsUnspecified() || addr.IsMulticast() || addr.IsLinkLocalUnicast() {
 			continue
 		}
-		if addr.Is4() && cgnatPrefix.Contains(addr) {
+		if addr.Is4() && (cgnatPrefix.Contains(addr) || addr == ipv4BroadcastIP) {
 			continue
 		}
 		if _, dup := seen[addr]; dup {
@@ -138,6 +152,9 @@ func refreshBootstrapResolver() {
 		dnscache.Get().Forward = &net.Resolver{
 			PreferGo: true,
 			Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+				if ctx == nil {
+					ctx = context.Background()
+				}
 				targets, enabled := currentBootstrapTargets()
 				if !enabled || len(targets) == 0 {
 					var d net.Dialer

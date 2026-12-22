@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"tailscale.com/derp/derphttp"
@@ -42,6 +43,17 @@ func (preferIPv4) PreferIPv6() bool { return false }
 // tcp4 if an IPv6 or dual-stack tcp dial fails (for example in IPv4-only
 // sandboxes where tcp6 is unreachable or AAAA returns NXDOMAIN).
 func dialWithIPv4Fallback(ctx context.Context, network, addr string) (net.Conn, error) {
+	if addr == "" || strings.TrimSpace(addr) != addr {
+		return nil, fmt.Errorf("invalid dial address %q", addr)
+	}
+	for i := 0; i < len(addr); i++ {
+		if addr[i] < 0x20 || addr[i] >= 0x7f {
+			return nil, fmt.Errorf("invalid dial address %q", addr)
+		}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	d := &net.Dialer{Timeout: 5 * time.Second}
 	conn, err := d.DialContext(ctx, network, addr)
 	if err == nil {
@@ -78,6 +90,9 @@ func buildProbeNode(ctx context.Context, host string, port int, insecure bool) *
 		}
 		return node
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	resCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	var v4, v6 string
@@ -105,20 +120,57 @@ func buildProbeNode(ctx context.Context, host string, port int, insecure bool) *
 	return node
 }
 
+func probeTLSConfig(insecure bool, host string) *tls.Config {
+	return &tls.Config{
+		MinVersion:         tls.VersionTLS13,
+		InsecureSkipVerify: insecure,
+		ServerName:         host,
+	}
+}
+
+func probeHTTPClient(insecure bool, host string) *http.Client {
+	return &http.Client{
+		Timeout: 5 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+		Transport: &http.Transport{
+			DialContext:     dialWithIPv4Fallback,
+			TLSClientConfig: probeTLSConfig(insecure, host),
+		},
+	}
+}
+
 // probe returns the verdict line and exit code: 0 refused, 1 admitted, 2 unreachable or not a relay.
 func probe(host string, port int, insecure bool) (string, int) {
+	if host == "" || len(host) > 255 || strings.TrimSpace(host) != host || port <= 0 || port > 65535 || strings.ContainsAny(host, "/\\?#@% \t\r\n") {
+		return fmt.Sprintf("invalid target %q:%d", host, port), 2
+	}
+	if strings.ContainsRune(host, ':') {
+		if _, err := netip.ParseAddr(host); err != nil {
+			return fmt.Sprintf("invalid target %q:%d", host, port), 2
+		}
+	}
+	for i := 0; i < len(host); i++ {
+		if host[i] < 0x20 || host[i] >= 0x7f {
+			return fmt.Sprintf("invalid target %q:%d", host, port), 2
+		}
+	}
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
 	// Positive control: the endpoint must answer the relay's own probe URL, so
 	// a wrong port, a stopped relay or some other TLS server is never read
 	// as "refused".
-	hc := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
-		DialContext:     dialWithIPv4Fallback,
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: insecure, ServerName: host}}}
+	hc := probeHTTPClient(insecure, host)
 	resp, err := hc.Get("https://" + addr + "/derp/probe")
 	if err != nil {
 		return fmt.Sprint("unreachable: no relay answered at ", addr, ": ", err), 2
 	}
-	resp.Body.Close()
+	if resp == nil {
+		return fmt.Sprint("unreachable: empty response from ", addr), 2
+	}
+	if resp.Body != nil {
+		resp.Body.Close()
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Sprint("unreachable: the server at ", addr, " is not a relay (probe URL answered ", resp.Status, ")"), 2
 	}

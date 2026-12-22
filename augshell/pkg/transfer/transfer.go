@@ -9,6 +9,7 @@ package transfer
 import (
 	"bytes"
 	"compress/flate"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -20,14 +21,14 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
-	"time"
 
 	"github.com/augmentation-ai/augshell/pkg/blake3"
 )
 
 const (
-	DefaultChunkSize = 64 * 1024
-	MaxChunkSize     = 4 * 1024 * 1024
+	DefaultChunkSize   = 64 * 1024
+	MaxChunkSize       = 4 * 1024 * 1024
+	MaxTransferWorkers = 64
 )
 
 var (
@@ -96,7 +97,10 @@ func sha256Hex(b []byte) string {
 }
 
 func openRegularNoFollow(path string) (*os.File, os.FileInfo, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if path == "" || strings.TrimSpace(path) != path || hasPathControlChar(path) {
+		return nil, nil, ErrPathEscape
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		if errors.Is(err, syscall.ELOOP) {
 			return nil, nil, ErrSymlinkRefused
@@ -125,7 +129,7 @@ func checkSingleLink(fi os.FileInfo) error {
 // ValidateRelativeDestPath checks that rel is a safe relative destination path
 // with no control bytes, traversal, absolute/UNC prefixes, or .chunks collision.
 func ValidateRelativeDestPath(rel string) (string, error) {
-	if rel == "" {
+	if rel == "" || len(rel) > 4096 || strings.TrimSpace(rel) != rel {
 		return "", ErrPathEscape
 	}
 	for i := 0; i < len(rel); i++ {
@@ -134,8 +138,13 @@ func ValidateRelativeDestPath(rel string) (string, error) {
 			return "", ErrPathEscape
 		}
 	}
-	if filepath.IsAbs(rel) || strings.HasPrefix(rel, "/") || strings.ContainsRune(rel, '\\') {
+	if filepath.IsAbs(rel) || strings.HasPrefix(rel, "/") || strings.HasSuffix(rel, "/") || strings.ContainsRune(rel, '\\') {
 		return "", ErrPathEscape
+	}
+	for _, seg := range strings.Split(rel, "/") {
+		if seg == ".." {
+			return "", ErrPathEscape
+		}
 	}
 	cleaned := filepath.Clean(rel)
 	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
@@ -155,11 +164,14 @@ func BuildManifest(srcPath string, chunkSize int) (Manifest, error) {
 	if chunkSize > MaxChunkSize {
 		return Manifest{}, fmt.Errorf("transfer: chunk size %d exceeds max %d", chunkSize, MaxChunkSize)
 	}
-	f, _, err := openRegularNoFollow(srcPath)
+	f, fi, err := openRegularNoFollow(srcPath)
 	if err != nil {
 		return Manifest{}, err
 	}
 	defer f.Close()
+	if err := checkSingleLink(fi); err != nil {
+		return Manifest{}, err
+	}
 
 	wholeHash := sha256.New()
 	wholeBlake3 := blake3.New()
@@ -242,8 +254,20 @@ type ChunkStore struct {
 	dir string
 }
 
+func hasPathControlChar(p string) bool {
+	for i := 0; i < len(p); i++ {
+		if p[i] < 0x20 || p[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
 // OpenChunkStore creates or opens a chunk store at dir.
 func OpenChunkStore(dir string) (*ChunkStore, error) {
+	if dir == "" || strings.TrimSpace(dir) != dir || hasPathControlChar(dir) {
+		return nil, ErrPathEscape
+	}
 	if fi, err := os.Lstat(dir); err == nil {
 		if fi.Mode()&os.ModeSymlink != 0 {
 			return nil, ErrSymlinkRefused
@@ -261,6 +285,9 @@ func OpenChunkStore(dir string) (*ChunkStore, error) {
 }
 
 func (s *ChunkStore) chunkPath(hash string) (string, error) {
+	if s == nil || strings.TrimSpace(s.dir) == "" {
+		return "", errors.New("transfer: chunk store not initialized")
+	}
 	if !isHex64(hash) {
 		return "", ErrInvalidHash
 	}
@@ -293,6 +320,12 @@ func (s *ChunkStore) Put(expectedHash string, raw []byte) error {
 	if fi, err := os.Lstat(p); err == nil {
 		if fi.Mode()&os.ModeSymlink != 0 {
 			return ErrSymlinkRefused
+		}
+		if !fi.Mode().IsRegular() {
+			return ErrNotRegularFile
+		}
+		if err := checkSingleLink(fi); err != nil {
+			return err
 		}
 		return nil
 	}
@@ -383,6 +416,9 @@ func (s *ChunkStore) Missing(m Manifest) []ChunkSpec {
 	seen := make(map[string]struct{}, len(m.Chunks))
 	var out []ChunkSpec
 	for _, c := range m.Chunks {
+		if !isHex64(c.SHA256) {
+			continue
+		}
 		if _, dup := seen[c.SHA256]; dup {
 			continue
 		}
@@ -424,20 +460,39 @@ func (s *ChunkStore) AssembleStrictInRoot(m Manifest, rootDir, relPath string) e
 	return s.AssembleInRoot(m, rootDir, relPath)
 }
 
+func shortDigest(s string) string {
+	if len(s) > 12 {
+		return s[:12]
+	}
+	return s
+}
+
 func (s *ChunkStore) writeVerifiedManifest(m Manifest, dst *os.File) error {
+	if m.FileSize < 0 {
+		return ErrBadFileHash
+	}
 	if m.FileBLAKE3 != "" && !isHex64(m.FileBLAKE3) {
 		return ErrInvalidHash
 	}
 	wholeHash := sha256.New()
 	wholeBlake3 := blake3.New()
 	var total int64
-	for _, c := range m.Chunks {
+	for i, c := range m.Chunks {
+		if !isHex64(c.SHA256) {
+			return ErrInvalidHash
+		}
+		if c.Index != i || c.Offset != total || c.Size <= 0 || c.Size > MaxChunkSize {
+			return fmt.Errorf("%w: chunk %d invalid index/offset/size", ErrBadChunkHash, c.Index)
+		}
 		raw, err := s.Get(c.SHA256)
 		if err != nil {
-			return fmt.Errorf("transfer: chunk %d (%s): %w", c.Index, c.SHA256[:12], err)
+			return fmt.Errorf("transfer: chunk %d (%s): %w", c.Index, shortDigest(c.SHA256), err)
 		}
 		if len(raw) != c.Size {
 			return fmt.Errorf("%w: chunk %d size %d != %d", ErrBadChunkHash, c.Index, len(raw), c.Size)
+		}
+		if int64(len(raw)) > m.FileSize-total {
+			return fmt.Errorf("%w: assembled size exceeds %d", ErrBadFileHash, m.FileSize)
 		}
 		if c.BLAKE3 != "" {
 			if !isHex64(c.BLAKE3) {
@@ -472,10 +527,13 @@ func (s *ChunkStore) writeVerifiedManifest(m Manifest, dst *os.File) error {
 // using os.OpenRoot, rejecting symlinks in rootDir, every parent component, and
 // the target, and refusing hardlinked or non-regular existing targets.
 func (s *ChunkStore) AssembleInRoot(m Manifest, rootDir, relPath string) error {
+	if s == nil || strings.TrimSpace(s.dir) == "" {
+		return errors.New("transfer: chunk store not initialized")
+	}
 	if !isHex64(m.FileSHA256) {
 		return ErrInvalidHash
 	}
-	if rootDir == "" {
+	if rootDir == "" || strings.TrimSpace(rootDir) != rootDir || len(rootDir) > 4096 || hasPathControlChar(rootDir) {
 		return ErrPathEscape
 	}
 	cleaned, err := ValidateRelativeDestPath(relPath)
@@ -549,7 +607,11 @@ func (s *ChunkStore) AssembleInRoot(m Manifest, rootDir, relPath string) error {
 		return err
 	}
 
-	tmpRel := filepath.Clean(filepath.Join(parent, fmt.Sprintf(".assemble-%d-%d.tmp", os.Getpid(), time.Now().UnixNano())))
+	var rnd [16]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		return err
+	}
+	tmpRel := filepath.Clean(filepath.Join(parent, fmt.Sprintf(".assemble-%d-%x.tmp", os.Getpid(), rnd)))
 	tmp, err := root.OpenFile(tmpRel, os.O_CREATE|os.O_EXCL|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return err
@@ -578,8 +640,14 @@ func (s *ChunkStore) AssembleInRoot(m Manifest, rootDir, relPath string) error {
 // verification (plus BLAKE3-256 whenever present; use AssembleStrict to forbid
 // SHA-256-only degradation) and atomic rename.
 func (s *ChunkStore) Assemble(m Manifest, dstPath string) error {
+	if s == nil || strings.TrimSpace(s.dir) == "" {
+		return errors.New("transfer: chunk store not initialized")
+	}
 	if !isHex64(m.FileSHA256) {
 		return ErrInvalidHash
+	}
+	if dstPath == "" || strings.TrimSpace(dstPath) != dstPath || len(dstPath) > 4096 || hasPathControlChar(dstPath) {
+		return ErrPathEscape
 	}
 	if fi, err := os.Lstat(dstPath); err == nil {
 		if fi.Mode()&os.ModeSymlink != 0 {
@@ -638,13 +706,30 @@ func (s *ChunkStore) Assemble(m Manifest, dstPath string) error {
 // across workers parallel goroutines using flate compression. If abortAfterChunks > 0,
 // the transfer cleanly stops after persisting that many chunks to simulate a
 // mid-transfer connection drop for deterministic resume testing.
-func TransferParallel(srcPath string, store *ChunkStore, workers int, chunkSize int, abortAfterChunks int) (Manifest, TransferStats, error) {
+func clampTransferWorkers(workers, todoLen, abortAfterChunks int) int {
+	if abortAfterChunks > 0 {
+		return 1 // Deterministic fault-injection cutoff.
+	}
 	if workers <= 0 {
 		workers = 4
 	}
-	if abortAfterChunks > 0 {
-		workers = 1 // Deterministic fault-injection cutoff.
+	if workers > MaxTransferWorkers {
+		workers = MaxTransferWorkers
 	}
+	if todoLen > 0 && workers > todoLen {
+		workers = todoLen
+	}
+	return workers
+}
+
+func TransferParallel(srcPath string, store *ChunkStore, workers int, chunkSize int, abortAfterChunks int) (Manifest, TransferStats, error) {
+	if store == nil || strings.TrimSpace(store.dir) == "" {
+		return Manifest{}, TransferStats{}, errors.New("transfer: chunk store not initialized")
+	}
+	if strings.TrimSpace(srcPath) == "" || hasPathControlChar(srcPath) {
+		return Manifest{}, TransferStats{}, ErrPathEscape
+	}
+	workers = clampTransferWorkers(workers, 0, abortAfterChunks)
 	m, err := BuildManifest(srcPath, chunkSize)
 	if err != nil {
 		return Manifest{}, TransferStats{}, err
@@ -657,6 +742,9 @@ func TransferParallel(srcPath string, store *ChunkStore, workers int, chunkSize 
 	var todo []ChunkSpec
 	var alreadyPresent int64
 	for _, c := range m.Chunks {
+		if !isHex64(c.SHA256) {
+			continue
+		}
 		if _, dup := seen[c.SHA256]; dup {
 			stats.ChunksDeduplicated++
 			continue
@@ -676,6 +764,7 @@ func TransferParallel(srcPath string, store *ChunkStore, workers int, chunkSize 
 	if len(todo) == 0 {
 		return m, stats, nil
 	}
+	workers = clampTransferWorkers(workers, len(todo), abortAfterChunks)
 
 	srcFile, _, err := openRegularNoFollow(srcPath)
 	if err != nil {

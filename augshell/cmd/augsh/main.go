@@ -7,6 +7,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
@@ -40,6 +41,9 @@ import (
 const version = "0.2.0"
 
 func usage(w io.Writer) {
+	if w == nil {
+		return
+	}
 	fmt.Fprintln(w, "augsh - AugShell Phase 5 CLI (AGPL-3.0-or-later)")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Usage:")
@@ -114,12 +118,66 @@ type remoteSession struct {
 	vals         peerFlagValues
 }
 
+func validatePeerPathFlag(name, val string) error {
+	if len(val) > 4096 {
+		return fmt.Errorf("%s exceeds 4096 byte limit", name)
+	}
+	if strings.TrimSpace(val) != val {
+		return fmt.Errorf("%s must not have outer whitespace", name)
+	}
+	for i := 0; i < len(val); i++ {
+		if val[i] < 0x20 || val[i] == 0x7f {
+			return fmt.Errorf("%s contains control character", name)
+		}
+	}
+	return nil
+}
+
 func resolveRemoteSession(ctx context.Context, v peerFlagValues, scopes []string) (*remoteSession, error) {
 	if err := cert.ValidateNodeID(v.nodeID); err != nil {
 		return nil, err
 	}
-	addr := strings.TrimSpace(v.addr)
-	serverID := strings.TrimSpace(v.serverID)
+	if v.timeout < 0 {
+		return nil, errors.New("--timeout must not be negative")
+	}
+	for _, pf := range []struct{ name, val string }{
+		{"--fleet", v.fleetPath},
+		{"--vault-unix", v.vaultUnix},
+		{"--vault-url", v.vaultURL},
+		{"--vault-token-file", v.vaultTokenFile},
+		{"--ca-cert", v.caCertPath},
+		{"--cert", v.certPath},
+		{"--key", v.keyPath},
+		{"--token-file", v.tokenFile},
+		{"--bio-file", v.bioFile},
+	} {
+		if pf.val != "" {
+			if err := validatePeerPathFlag(pf.name, pf.val); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if v.bioKeyID != "" {
+		if len(v.bioKeyID) > 128 {
+			return nil, errors.New("--bio-key-id exceeds 128 byte limit")
+		}
+		if strings.TrimSpace(v.bioKeyID) == "" || strings.ContainsAny(v.bioKeyID, "\x00\r\n\t ") {
+			return nil, errors.New("--bio-key-id must not be blank or contain whitespace/control characters")
+		}
+		for i := 0; i < len(v.bioKeyID); i++ {
+			if v.bioKeyID[i] < 0x20 || v.bioKeyID[i] == 0x7f {
+				return nil, errors.New("--bio-key-id must not be blank or contain whitespace/control characters")
+			}
+		}
+	}
+	if v.addr != "" && strings.TrimSpace(v.addr) != v.addr {
+		return nil, errors.New("--addr must not have outer whitespace")
+	}
+	if v.serverID != "" && strings.TrimSpace(v.serverID) != v.serverID {
+		return nil, errors.New("--server-id must not have outer whitespace")
+	}
+	addr := v.addr
+	serverID := v.serverID
 	if v.fleetPath != "" {
 		if v.peerName == "" {
 			return nil, errors.New("--peer is required when --fleet is specified")
@@ -241,6 +299,9 @@ func resolveRemoteSession(ctx context.Context, v peerFlagValues, scopes []string
 }
 
 func (rs *remoteSession) verifyToken(tok capability.Token, scope string) (capability.Token, error) {
+	if rs == nil {
+		return capability.Token{}, errors.New("remote session is nil")
+	}
 	if len(rs.issuerPub) == ed25519.PublicKeySize {
 		if err := tok.Verify(rs.issuerPub, time.Now(), rs.callerNodeID, rs.serverNodeID, scope); err != nil {
 			return capability.Token{}, fmt.Errorf("capability token rejected by the pinned issuer key: %w", err)
@@ -249,14 +310,99 @@ func (rs *remoteSession) verifyToken(tok capability.Token, scope string) (capabi
 	return tok, nil
 }
 
+func unmarshalStrictJSON(raw []byte, dst any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if err := scanNoDupKeysDepth(dec, tok, 0); err != nil {
+		return err
+	}
+	if extra, err := dec.Token(); err != io.EOF {
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("unexpected trailing JSON token %v", extra)
+	}
+	return json.Unmarshal(raw, dst)
+}
+
+const maxJSONDepth = 64
+
+func scanNoDupKeys(dec *json.Decoder, tok json.Token) error {
+	return scanNoDupKeysDepth(dec, tok, 0)
+}
+
+func scanNoDupKeysDepth(dec *json.Decoder, tok json.Token, depth int) error {
+	if depth > maxJSONDepth {
+		return fmt.Errorf("JSON nesting depth exceeds maximum %d", maxJSONDepth)
+	}
+	d, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch d {
+	case '{':
+		seen := make(map[string]struct{})
+		seenFold := make(map[string]struct{})
+		for dec.More() {
+			kt, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			k, ok := kt.(string)
+			if !ok {
+				return errors.New("expected string JSON key")
+			}
+			if _, dup := seen[k]; dup {
+				return fmt.Errorf("duplicate JSON key %q", k)
+			}
+			lk := strings.ToLower(k)
+			if _, dup := seenFold[lk]; dup {
+				return fmt.Errorf("duplicate JSON key (case-folded) %q", k)
+			}
+			seen[k] = struct{}{}
+			seenFold[lk] = struct{}{}
+			vt, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			if err := scanNoDupKeysDepth(dec, vt, depth+1); err != nil {
+				return err
+			}
+		}
+		if _, err := dec.Token(); err != nil {
+			return err
+		}
+	case '[':
+		for dec.More() {
+			vt, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			if err := scanNoDupKeysDepth(dec, vt, depth+1); err != nil {
+				return err
+			}
+		}
+		if _, err := dec.Token(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (rs *remoteSession) resolveToken(ctx context.Context, scope string) (capability.Token, error) {
+	if rs == nil {
+		return capability.Token{}, errors.New("remote session is nil")
+	}
 	if rs.vals.tokenFile != "" {
 		raw, err := vault.ReadStrictSecretFile(rs.vals.tokenFile)
 		if err != nil {
 			return capability.Token{}, fmt.Errorf("--token-file refused: %w", err)
 		}
 		var tok capability.Token
-		if err := json.Unmarshal([]byte(raw), &tok); err != nil {
+		if err := unmarshalStrictJSON([]byte(raw), &tok); err != nil {
 			return capability.Token{}, err
 		}
 		return rs.verifyToken(tok, scope)
@@ -278,6 +424,9 @@ func (rs *remoteSession) resolveToken(ctx context.Context, scope string) (capabi
 }
 
 func (rs *remoteSession) resolveBiometric(ctx context.Context, scope, targetSHA256, reason string) (*biometric.Assertion, error) {
+	if rs == nil {
+		return nil, errors.New("remote session is nil")
+	}
 	if !capability.RequiresBiometric(scope) {
 		return nil, nil
 	}
@@ -287,7 +436,7 @@ func (rs *remoteSession) resolveBiometric(ctx context.Context, scope, targetSHA2
 			return nil, fmt.Errorf("--bio-file refused: %w", err)
 		}
 		var a biometric.Assertion
-		if err := json.Unmarshal([]byte(raw), &a); err != nil {
+		if err := unmarshalStrictJSON([]byte(raw), &a); err != nil {
 			return nil, err
 		}
 		return &a, nil
@@ -313,6 +462,12 @@ func (rs *remoteSession) resolveBiometric(ctx context.Context, scope, targetSHA2
 }
 
 func runWhoAmICMD(args []string, stdout, stderr io.Writer) int {
+	if stdout == nil {
+		stdout = io.Discard
+	}
+	if stderr == nil {
+		stderr = io.Discard
+	}
 	fs := flag.NewFlagSet("whoami", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var pv peerFlagValues
@@ -340,6 +495,12 @@ func runWhoAmICMD(args []string, stdout, stderr io.Writer) int {
 }
 
 func runExecCMD(name string, args []string, stdout, stderr io.Writer) int {
+	if stdout == nil {
+		stdout = io.Discard
+	}
+	if stderr == nil {
+		stderr = io.Discard
+	}
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		fmt.Fprintln(stdout, "augsh "+name+" - Scoped PQ-mTLS command execution (zero static keys, zero port 22)")
 		fmt.Fprintln(stdout, "  - Routine: exec.readonly, svc.status")
@@ -410,6 +571,12 @@ func runExecCMD(name string, args []string, stdout, stderr io.Writer) int {
 }
 
 func runTransferCMD(args []string, stdout, stderr io.Writer) int {
+	if stdout == nil {
+		stdout = io.Discard
+	}
+	if stderr == nil {
+		stderr = io.Discard
+	}
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		fmt.Fprintln(stdout, "augsh transfer - Resumable chunked dual SHA-256 + BLAKE3-256 delta-dedupe + parallel multiplexed transfer")
 		fmt.Fprintln(stdout, "  - 64 KiB deterministic content-addressed chunks verified by both SHA-256 and BLAKE3-256")
@@ -435,6 +602,14 @@ func runTransferCMD(args []string, stdout, stderr io.Writer) int {
 	}
 	if *srcPath == "" || *destRel == "" {
 		fmt.Fprintln(stderr, "REFUSED: --src and --dest are required")
+		return 2
+	}
+	if *workers < 1 || *workers > 8 {
+		fmt.Fprintf(stderr, "REFUSED: --workers must be in 1..8, got %d\n", *workers)
+		return 2
+	}
+	if *chunkSize <= 0 || *chunkSize > transfer.MaxChunkSize {
+		fmt.Fprintf(stderr, "REFUSED: --chunk-size must be in 1..%d, got %d\n", transfer.MaxChunkSize, *chunkSize)
 		return 2
 	}
 	m, err := transfer.BuildManifest(*srcPath, *chunkSize)
@@ -475,12 +650,28 @@ func runTransferCMD(args []string, stdout, stderr io.Writer) int {
 }
 
 func validateLoopbackListen(addr string) error {
+	for i := 0; i < len(addr); i++ {
+		if addr[i] < 0x20 || addr[i] == 0x7f {
+			return errors.New("invalid --listen: address contains control character")
+		}
+	}
+	if strings.TrimSpace(addr) != addr || addr == "" {
+		return errors.New("invalid --listen: address is empty or has outer whitespace")
+	}
 	host, portStr, err := net.SplitHostPort(addr)
 	if err != nil {
 		return fmt.Errorf("invalid --listen %q: %w", addr, err)
 	}
 	if !netaddr.IsStrictLoopbackHost(host) {
 		return fmt.Errorf("non-loopback --listen %q refused (loopback 127.0.0.1 / ::1 only)", addr)
+	}
+	if portStr == "" {
+		return fmt.Errorf("forbidden --listen port %q (22 and 5555 refused)", portStr)
+	}
+	for i := 0; i < len(portStr); i++ {
+		if portStr[i] < '0' || portStr[i] > '9' {
+			return fmt.Errorf("forbidden --listen port %q (22 and 5555 refused)", portStr)
+		}
 	}
 	port, err := strconv.Atoi(portStr)
 	if err != nil || port < 0 || port > 65535 || port == 22 || port == 5555 {
@@ -503,6 +694,12 @@ func defaultADBScopeForAction(action string) string {
 }
 
 func runADBCMD(args []string, stdout, stderr io.Writer) int {
+	if stdout == nil {
+		stdout = io.Discard
+	}
+	if stderr == nil {
+		stderr = io.Discard
+	}
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		fmt.Fprintln(stdout, "augsh adb <peer flags> - Native Auto-ADB over VPQN (Phase 5 PQ-mTLS)")
 		fmt.Fprintln(stdout, "  - Zero USB cables, zero exposed Wi-Fi :5555")
@@ -530,6 +727,10 @@ func runADBCMD(args []string, stdout, stderr io.Writer) int {
 	if err := validateLoopbackListen(*listenAddr); err != nil {
 		fmt.Fprintf(stderr, "ADB_LISTEN_REFUSED: %v\n", err)
 		return 1
+	}
+	if *maxConns < 0 {
+		fmt.Fprintf(stderr, "REFUSED: --max-conns must be >= 0, got %d\n", *maxConns)
+		return 2
 	}
 	effScope := *scope
 	if effScope == "" {
@@ -639,6 +840,12 @@ func runADBCMD(args []string, stdout, stderr io.Writer) int {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
+	if stdout == nil {
+		stdout = io.Discard
+	}
+	if stderr == nil {
+		stderr = io.Discard
+	}
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		usage(stdout)
 		return 0

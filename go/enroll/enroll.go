@@ -20,7 +20,6 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -164,7 +163,7 @@ func (s *Server) Load() error {
 			return errors.New("enroll: state path contains control character")
 		}
 	}
-	f, err := os.OpenFile(s.StatePath, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := openFileNoFollow(s.StatePath, os.O_RDONLY, 0)
 	if os.IsNotExist(err) {
 		s.mu.Lock()
 		s.devices, s.recent = map[string]*Device{}, map[string][]time.Time{}
@@ -182,7 +181,7 @@ func (s *Server) Load() error {
 	if !fi.Mode().IsRegular() {
 		return os.ErrInvalid
 	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink != 1 {
+	if nlink, ok := fileNlink(fi); ok && nlink != 1 {
 		return errors.New("enroll: hardlinked state file refused")
 	}
 	const maxStateBytes = 16 << 20

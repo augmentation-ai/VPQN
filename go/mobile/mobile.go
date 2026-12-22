@@ -15,7 +15,6 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/augmentation-ai/vpqn/vpqn"
@@ -294,7 +293,7 @@ func CrashLog(path string) error {
 	if !filepath.IsAbs(path) || strings.TrimSpace(path) != path || len(path) > 4096 || hasControlChar(path) {
 		return errors.New("crash log path must be absolute without control characters")
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0o600)
+	f, err := openFileNoFollow(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
 	}
@@ -306,7 +305,7 @@ func CrashLog(path string) error {
 	if !fi.Mode().IsRegular() {
 		return errors.New("crash log path must be a regular file")
 	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink != 1 {
+	if nlink, ok := fileNlink(fi); ok && nlink != 1 {
 		return errors.New("crash log path must not be hardlinked")
 	}
 	if err := f.Chmod(0o600); err != nil { // an existing file is made private too

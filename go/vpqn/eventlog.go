@@ -11,7 +11,6 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -120,7 +119,7 @@ func (l *EventLog) Append(e Event) (Event, error) {
 		l.seq--
 		return e, err
 	}
-	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0o600)
+	f, err := openFileNoFollow(l.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		l.seq--
 		return e, err
@@ -134,7 +133,7 @@ func (l *EventLog) Append(e Event) (Event, error) {
 		}
 		return e, fmt.Errorf("eventlog: target is not a regular file")
 	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink != 1 {
+	if nlink, ok := fileNlink(fi); ok && nlink != 1 {
 		f.Close()
 		l.seq--
 		return e, fmt.Errorf("eventlog: hardlinked target refused")
@@ -243,7 +242,7 @@ func ReadEvents(path string) ([]Event, error) {
 	if !isValidEventLogPath(path) {
 		return nil, fmt.Errorf("eventlog: invalid log path")
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	f, err := openFileNoFollow(path, os.O_RDONLY, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -255,7 +254,7 @@ func ReadEvents(path string) ([]Event, error) {
 	if !fi.Mode().IsRegular() {
 		return nil, fmt.Errorf("eventlog: target is not a regular file")
 	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink != 1 {
+	if nlink, ok := fileNlink(fi); ok && nlink != 1 {
 		return nil, fmt.Errorf("eventlog: hardlinked target refused")
 	}
 	var evs []Event

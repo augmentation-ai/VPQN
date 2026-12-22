@@ -21,7 +21,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"tailscale.com/client/local"
@@ -378,7 +377,7 @@ func readFileNoFollow(path string, maxBytes int64) ([]byte, error) {
 	if maxBytes == math.MaxInt64 {
 		maxBytes = math.MaxInt64 - 1
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	f, err := openFileNoFollow(path, os.O_RDONLY, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -390,7 +389,7 @@ func readFileNoFollow(path string, maxBytes int64) ([]byte, error) {
 	if !fi.Mode().IsRegular() {
 		return nil, errors.New("vpqn: path must be a regular file")
 	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
+	if nlink, ok := fileNlink(fi); ok && nlink > 1 {
 		return nil, errors.New("vpqn: path must not be hardlinked")
 	}
 	b, err := io.ReadAll(io.LimitReader(f, maxBytes+1))

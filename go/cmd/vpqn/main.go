@@ -189,7 +189,7 @@ func writeAPIAddrAtomic(dir, addr string) error {
 		if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
 			return errors.New("api.addr: existing target must be a regular file")
 		}
-		if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink != 1 {
+		if nlink, ok := fileNlink(fi); ok && nlink != 1 {
 			return errors.New("api.addr: hardlinked target refused")
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -337,7 +337,7 @@ func wipeLocal(dir string, out io.Writer) error {
 // listener, a timeout or any other error is not proof, so the normal leave
 // call (and its error) stands.
 func readLocalFileStrict(path string, maxBytes int64) ([]byte, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	f, err := openFileNoFollow(path, os.O_RDONLY, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -349,7 +349,7 @@ func readLocalFileStrict(path string, maxBytes int64) ([]byte, error) {
 	if !fi.Mode().IsRegular() {
 		return nil, errors.New("file must be a regular file")
 	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink != 1 {
+	if nlink, ok := fileNlink(fi); ok && nlink != 1 {
 		return nil, errors.New("hardlinked file refused")
 	}
 	b, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
@@ -474,7 +474,7 @@ func readAuthKeyFile(path string) (string, error) {
 			return "", errors.New("authkey file path contains control character")
 		}
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	f, err := openFileNoFollow(path, os.O_RDONLY, 0)
 	if err != nil {
 		return "", err
 	}
@@ -489,7 +489,7 @@ func readAuthKeyFile(path string) (string, error) {
 	if p := fi.Mode().Perm(); p != 0o600 && p != 0o400 {
 		return "", errors.New("authkey file must have mode 0600 or 0400")
 	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
+	if nlink, ok := fileNlink(fi); ok && nlink > 1 {
 		return "", errors.New("authkey file must not be hardlinked")
 	}
 	const maxKeyBytes = 16 << 10
@@ -606,7 +606,7 @@ func writeLink(dir string, l link) error {
 	}
 	p := filepath.Join(dir, "link.json")
 	tmp := p + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
+	f, err := openFileNoFollow(tmp, os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
@@ -619,7 +619,7 @@ func writeLink(dir string, l link) error {
 		_ = f.Close()
 		return errors.New("link.json.tmp must be a regular file")
 	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink != 1 {
+	if nlink, ok := fileNlink(fi); ok && nlink != 1 {
 		_ = f.Close()
 		return errors.New("link.json.tmp must not be hardlinked")
 	}
@@ -650,7 +650,7 @@ func readLink(dir string) (link, error) {
 		}
 	}
 	p := filepath.Join(dir, "link.json")
-	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := openFileNoFollow(p, os.O_RDONLY, 0)
 	if err != nil {
 		return l, err
 	}
@@ -662,7 +662,7 @@ func readLink(dir string) (link, error) {
 	if !fi.Mode().IsRegular() {
 		return l, errors.New("link.json must be a regular file")
 	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink != 1 {
+	if nlink, ok := fileNlink(fi); ok && nlink != 1 {
 		return l, errors.New("link.json must not be hardlinked")
 	}
 	const maxLinkBytes = 64 << 10

@@ -18,8 +18,8 @@ func (h *w39CountingHS) CreateKey(context.Context, uint64, time.Duration) (strin
 	h.calls++
 	return "k", 1, nil
 }
-func (h *w39CountingHS) ExpireKey(context.Context, uint64) error { return nil }
-func (h *w39CountingHS) Nodes(context.Context) ([]Node, error)   { return nil, nil }
+func (h *w39CountingHS) ExpireKey(context.Context, uint64) error  { return nil }
+func (h *w39CountingHS) Nodes(context.Context) ([]Node, error)    { return nil, nil }
 func (h *w39CountingHS) DeleteNode(context.Context, uint64) error { return nil }
 
 func TestW39EnrollValidatesStatePathBeforeHeadscale(t *testing.T) {

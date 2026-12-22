@@ -17,7 +17,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/augmentation-ai/vpqn/enroll"
@@ -148,7 +147,7 @@ func readSecretFile(p string) (string, error) {
 			return "", errors.New("secret file path contains control character")
 		}
 	}
-	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	f, err := openFileNoFollow(p, os.O_RDONLY, 0)
 	if err != nil {
 		return "", err
 	}
@@ -163,7 +162,7 @@ func readSecretFile(p string) (string, error) {
 	if perm := fi.Mode().Perm(); perm != 0o600 && perm != 0o400 {
 		return "", errors.New("secret file must have mode 0600 or 0400")
 	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
+	if nlink, ok := fileNlink(fi); ok && nlink > 1 {
 		return "", errors.New("secret file must not be hardlinked")
 	}
 	const maxSecretBytes = 16 << 10

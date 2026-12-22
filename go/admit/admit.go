@@ -22,7 +22,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -167,7 +166,7 @@ func (c *Cache) Load() error {
 			return errors.New("admit: state path contains control character")
 		}
 	}
-	fp, err := os.OpenFile(c.StatePath, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	fp, err := openFileNoFollow(c.StatePath, os.O_RDONLY, 0)
 	if os.IsNotExist(err) {
 		c.mu.Lock()
 		c.Seen, c.Revoked = map[string]time.Time{}, map[string]time.Time{}
@@ -185,7 +184,7 @@ func (c *Cache) Load() error {
 	if !fi.Mode().IsRegular() {
 		return os.ErrInvalid
 	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink != 1 {
+	if nlink, ok := fileNlink(fi); ok && nlink != 1 {
 		return errors.New("admit: hardlinked state file refused")
 	}
 	const maxStateBytes = 16 << 20

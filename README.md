@@ -2,16 +2,16 @@
 
 [![GitHub stars](https://img.shields.io/github/stars/augmentation-ai/VPQN?style=social)](https://github.com/augmentation-ai/VPQN/stargazers)
 [![CI](https://github.com/augmentation-ai/VPQN/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/augmentation-ai/VPQN/actions/workflows/ci.yml)
-[![Release: v0.2.0](https://img.shields.io/badge/release-v0.2.0-2ea043.svg)](https://github.com/augmentation-ai/VPQN/releases/tag/v0.2.0)
+[![Release: v0.2.1](https://img.shields.io/badge/release-v0.2.1-2ea043.svg)](https://github.com/augmentation-ai/VPQN/releases/tag/v0.2.1)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
-[![Go](https://img.shields.io/badge/go-1.27.5-00add8.svg)](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/go/go.mod)
-[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Android-1f6feb.svg)](https://github.com/augmentation-ai/VPQN/releases/tag/v0.2.0)
+[![Go](https://img.shields.io/badge/go-1.27.5-00add8.svg)](https://github.com/augmentation-ai/VPQN/blob/v0.2.1/go/go.mod)
+[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Android-1f6feb.svg)](https://github.com/augmentation-ai/VPQN/releases/tag/v0.2.1)
 
 **Run your own Tailscale-compatible post-quantum mesh with no middleman.** You operate the coordinator, the relays, the native Android VPN client, and the `augshell` post-quantum remote shell — with zero third-party relays.
 
-VPQN adds hybrid post-quantum TLS between VPQN peers (`X25519MLKEM768`) plus standalone **AugShell** (`augsh` / `augshelld`) for passwordless ephemeral-cert remote execution & chunked resumable transfers. Stock Tailscale clients can join the same network over WireGuard. See [protocol details](DESIGN.md), [AugShell deployment](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/docs/AUGSHELL.md), and [lab results](BUILD-LOG.md).
+VPQN adds hybrid post-quantum TLS between VPQN peers (`X25519MLKEM768`) plus standalone **AugShell** (`augsh` / `augshelld`) for passwordless ephemeral-cert remote execution & chunked resumable transfers. Stock Tailscale clients can join the same network over WireGuard. See [protocol details](DESIGN.md), [AugShell deployment](https://github.com/augmentation-ai/VPQN/blob/v0.2.1/docs/AUGSHELL.md), and [lab results](BUILD-LOG.md).
 
-**v0.2.0 is pre-audit open-source release candidate software.** See [SECURITY.md](SECURITY.md) before production deployment.
+**v0.2.1 is pre-audit open-source release candidate software.** See [SECURITY.md](SECURITY.md) before production deployment.
 
 > ⭐ **Building a self-hosted post-quantum mesh?** Please [**drop us a star on GitHub**](https://github.com/augmentation-ai/VPQN) — it helps other builders discover VPQN and AugShell.
 
@@ -20,14 +20,14 @@ VPQN adds hybrid post-quantum TLS between VPQN peers (`X25519MLKEM768`) plus sta
 ```bash
 # 1. Install VPQN CLI (Linux x86_64; see INSTALL.md for arm64, macOS, Windows & SHA256SUMS check)
 mkdir -p "$HOME/.vpqn" "$HOME/.local/bin" && cd "$HOME/.vpqn"
-base="https://github.com/augmentation-ai/VPQN/releases/download/v0.2.0"
+base="https://github.com/augmentation-ai/VPQN/releases/download/v0.2.1"
 curl -fsSLO "$base/SHA256SUMS"
-pkg="vpqn-v0.2.0-x86_64-unknown-linux-gnu" && curl -fsSLO "$base/$pkg.tar.gz"
+pkg="vpqn-v0.2.1-x86_64-unknown-linux-gnu" && curl -fsSLO "$base/$pkg.tar.gz"
 grep -F "  $pkg.tar.gz" SHA256SUMS | sha256sum -c -
 tar -xzf "$pkg.tar.gz" && install -Dm755 "$pkg/vpqn" "$HOME/.local/bin/vpqn"
 
 # 2. Install AugShell CLI & daemon side-by-side (zero third-party Go dependencies)
-as_pkg="augshell-v0.2.0-x86_64-unknown-linux-gnu" && curl -fsSLO "$base/$as_pkg.tar.gz"
+as_pkg="augshell-v0.2.1-x86_64-unknown-linux-gnu" && curl -fsSLO "$base/$as_pkg.tar.gz"
 grep -F "  $as_pkg.tar.gz" SHA256SUMS | sha256sum -c -
 tar -xzf "$as_pkg.tar.gz" && install -Dm755 "$as_pkg/augsh" "$HOME/.local/bin/augsh" && install -Dm755 "$as_pkg/augshelld" "$HOME/.local/bin/augshelld"
 
@@ -52,10 +52,10 @@ Use Bash on x86_64 Linux with curl, tar, gzip, sha256sum and cmp. If needed, ins
 apt-get update && apt-get install -y --no-install-recommends ca-certificates curl tar gzip diffutils
 ```
 
-As your regular user, download the Linux archive from the [GitHub release](https://github.com/augmentation-ai/VPQN/releases/tag/v0.2.0), check the archive against [SHA256SUMS](https://github.com/augmentation-ai/VPQN/releases/download/v0.2.0/SHA256SUMS) and install the CLI.
+As your regular user, download the Linux archive from the [GitHub release](https://github.com/augmentation-ai/VPQN/releases/tag/v0.2.1), check the archive against [SHA256SUMS](https://github.com/augmentation-ai/VPQN/releases/download/v0.2.1/SHA256SUMS) and install the CLI.
 
 ```bash
-(mkdir -p "$HOME/.vpqn" && cd "$HOME/.vpqn" && base=https://github.com/augmentation-ai/VPQN/releases/download/v0.2.0 && pkg=vpqn-v0.2.0-x86_64-unknown-linux-gnu && curl -fsSLO "$base/$pkg.tar.gz" && curl -fsSLO "$base/SHA256SUMS" && grep -F "  $pkg.tar.gz" SHA256SUMS | sha256sum -c - && tar -xzf "$pkg.tar.gz" && install -Dm755 "$pkg/vpqn" "$HOME/.local/bin/vpqn")
+(mkdir -p "$HOME/.vpqn" && cd "$HOME/.vpqn" && base=https://github.com/augmentation-ai/VPQN/releases/download/v0.2.1 && pkg=vpqn-v0.2.1-x86_64-unknown-linux-gnu && curl -fsSLO "$base/$pkg.tar.gz" && curl -fsSLO "$base/SHA256SUMS" && grep -F "  $pkg.tar.gz" SHA256SUMS | sha256sum -c - && tar -xzf "$pkg.tar.gz" && install -Dm755 "$pkg/vpqn" "$HOME/.local/bin/vpqn")
 ```
 
 ### Try it
@@ -71,7 +71,7 @@ List the available commands without joining a network.
 Recheck the downloaded archive and compare the installed executable with its contents.
 
 ```bash
-(cd "$HOME/.vpqn" && grep -F '  vpqn-v0.2.0-x86_64-unknown-linux-gnu.tar.gz' SHA256SUMS | sha256sum -c - && tar -xOf vpqn-v0.2.0-x86_64-unknown-linux-gnu.tar.gz vpqn-v0.2.0-x86_64-unknown-linux-gnu/vpqn | cmp - "$HOME/.local/bin/vpqn")
+(cd "$HOME/.vpqn" && grep -F '  vpqn-v0.2.1-x86_64-unknown-linux-gnu.tar.gz' SHA256SUMS | sha256sum -c - && tar -xOf vpqn-v0.2.1-x86_64-unknown-linux-gnu.tar.gz vpqn-v0.2.1-x86_64-unknown-linux-gnu/vpqn | cmp - "$HOME/.local/bin/vpqn")
 ```
 
 ### Join both clients
@@ -84,13 +84,13 @@ install -d -m 700 "$HOME/.local/share/vpqn" && "$HOME/.local/bin/vpqn" up --dir 
 
 ### Verify a hybrid handshake over a relay
 
-On client A, set `PEER` to client B’s mesh IPv4 address. Run the following in a second terminal. For a relay test, use a pair with a known relayed path as in the [two-region lab](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/lab/e2e.sh).
+On client A, set `PEER` to client B’s mesh IPv4 address. Run the following in a second terminal. For a relay test, use a pair with a known relayed path as in the [two-region lab](https://github.com/augmentation-ai/VPQN/blob/v0.2.1/lab/e2e.sh).
 
 ```bash
 "$HOME/.local/bin/vpqn" devices --dir "$HOME/.local/share/vpqn" --probe && "$HOME/.local/bin/vpqn" pqcheck --dir "$HOME/.local/share/vpqn" "${PEER:?Set PEER to your relayed peer address}:8443"
 ```
 
-Confirm `"pq": true` and `X25519MLKEM768` in the handshake response. For the relay test, also confirm `"path": "relay"` for client B and check the relay region. A direct path does not demonstrate relay traversal. See the [lab checks](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/lab/e2e.sh) and [setup guide for additional platforms](INSTALL.md).
+Confirm `"pq": true` and `X25519MLKEM768` in the handshake response. For the relay test, also confirm `"path": "relay"` for client B and check the relay region. A direct path does not demonstrate relay traversal. See the [lab checks](https://github.com/augmentation-ai/VPQN/blob/v0.2.1/lab/e2e.sh) and [setup guide for additional platforms](INSTALL.md).
 
 ## Scale & Security Posture
 
@@ -105,14 +105,14 @@ Confirm `"pq": true` and `X25519MLKEM768` in the handshake response. For the rel
 
 ## AugShell: Post-Quantum mTLS Remote Shell & File Transfer (`augshell/`)
 
-VPQN `v0.2.0` ships [AugShell](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/augshell/README.md) (`augshell/`), a zero-dependency Go `1.27.5+` stdlib remote shell, chunked transfer, and Auto-ADB suite (`0.2.0`, replacing pre-release `0.5.0-alpha`) designed to run side-by-side with OpenSSH over VPQN peer identities (while keeping OpenSSH intact on port `22` as an independent break-glass path):
+VPQN `v0.2.1` ships [AugShell](https://github.com/augmentation-ai/VPQN/blob/v0.2.1/augshell/README.md) (`augshell/`), a zero-dependency Go `1.27.5+` stdlib remote shell, chunked transfer, and Auto-ADB suite (`0.2.1`, replacing pre-release `0.5.0-alpha`) designed to run side-by-side with OpenSSH over VPQN peer identities (while keeping OpenSSH intact on port `22` as an independent break-glass path):
 
 - **Post-quantum `X25519MLKEM768` mTLS (`pkg/pq`, `pkg/proto`):** Mandatory TLS 1.3 (`crypto/tls` + FIPS 203 `crypto/mlkem`) bound to VPQN overlay peers (`100.64.0.0/10` or loopback self-test) with classical fallback disabled and non-SSH/ADB ports (`8443` instead of `22` or `5555`).
 - **`SO_PEERCRED`-verified ephemeral certs with 10-minute auto-rotation (`pkg/vault`, `pkg/cert`):** `augsh` and `augshelld` obtain short-lived X.509 leaf certificates from a local `0600` `AF_UNIX` vault broker verified on every connection with kernel `SO_PEERCRED` + socket ownership checks; `AutoRotator` refreshes certificates every 10 minutes with zero dropped connections.
 - **Least-privilege capabilities, biometric step-up & tamper-evident audit (`pkg/capability`, `pkg/biometric`, `pkg/audit`):** Read-only scopes (`exec.readonly`, `fs.read`, `svc.status`) rotate automatically while privileged mutations (`fs.put`, `deploy.bundle`, `adb.install`, `exec.privileged`) require a `<= 60s` replay-protected Ed25519 biometric/hardware assertion pinned to the exact command or BLAKE3-256 payload digest. Every allow/deny event appends to an immutable SHA-256 hash-chained JSONL log (`augsh audit-verify`).
-- **Dual-licensed, zero external dependencies:** Nested module [augshell/go.mod](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/augshell/go.mod) depends solely on the Go `1.27.5+` standard library and ships under the same Dual License (`AGPL-3.0-or-later` + Commercial License; see [augshell/LICENSING.md](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/augshell/LICENSING.md) and [LICENSING.md](LICENSING.md)).
+- **Dual-licensed, zero external dependencies:** Nested module [augshell/go.mod](https://github.com/augmentation-ai/VPQN/blob/v0.2.1/augshell/go.mod) depends solely on the Go `1.27.5+` standard library and ships under the same Dual License (`AGPL-3.0-or-later` + Commercial License; see [augshell/LICENSING.md](https://github.com/augmentation-ai/VPQN/blob/v0.2.1/augshell/LICENSING.md) and [LICENSING.md](LICENSING.md)).
 
-See **[docs/AUGSHELL.md](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/docs/AUGSHELL.md)** and **[augshell/deploy/](https://github.com/augmentation-ai/VPQN/tree/v0.2.0/augshell/deploy)** for hardened systemd/vault templates and Linux firewall/`ts-input` coexistence setup.
+See **[docs/AUGSHELL.md](https://github.com/augmentation-ai/VPQN/blob/v0.2.1/docs/AUGSHELL.md)** and **[augshell/deploy/](https://github.com/augmentation-ai/VPQN/tree/v0.2.1/augshell/deploy)** for hardened systemd/vault templates and Linux firewall/`ts-input` coexistence setup.
 
 ## Why VPQN
 
@@ -135,18 +135,18 @@ See **[docs/AUGSHELL.md](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/doc
 |---|---|
 | **[INSTALL.md](INSTALL.md)** | Copy-paste download, SHA-256 verification, install, and quick-start for **Linux**, **Windows PC**, **macOS**, **Android (`.aar`)**, and **stock Tailscale clients** |
 | **[SELFHOST.md](SELFHOST.md)** | Step-by-step self-hosting for your coordinator (`headscale`), fail-closed relays (`derper` + `vpqn-admit`), `vpqn-enroll`, firewall ports, Linux `ts-input` coexistence, and `vpqn doctor` checks |
-| **[docs/AUGSHELL.md](https://github.com/augmentation-ai/VPQN/blob/v0.2.0/docs/AUGSHELL.md)** | Hardened deployment for AugShell (`augshell/`): `X25519MLKEM768` mTLS, `SO_PEERCRED` 10-min auto-rotating ephemeral certs, tamper-evident audit verification, and Linux firewall templates |
+| **[docs/AUGSHELL.md](https://github.com/augmentation-ai/VPQN/blob/v0.2.1/docs/AUGSHELL.md)** | Hardened deployment for AugShell (`augshell/`): `X25519MLKEM768` mTLS, `SO_PEERCRED` 10-min auto-rotating ephemeral certs, tamper-evident audit verification, and Linux firewall templates |
 | **[DESIGN.md](DESIGN.md)** | Architecture, threat model, PQ TLS & WireGuard verification, and roadmap |
 | **[BUILD-LOG.md](BUILD-LOG.md)** | Lab proofs, reliability runs, and real-phone test receipts |
 | **[SECURITY.md](SECURITY.md)** | Private vulnerability reporting and security assumptions |
 
 ## Platforms
 
-| Platform | Artifact (`v0.2.0`) | Status |
+| Platform | Artifact (`v0.2.1`) | Status |
 |---|---|---|
-| **Linux (`x86_64`, `arm64`)** | `vpqn-v0.2.0-{x86_64,aarch64}-unknown-linux-gnu.tar.gz` + `augshell-v0.2.0-{x86_64,aarch64}-unknown-linux-gnu.tar.gz` | Static stripped binaries (`vpqn`, `vpqn-admit`, `vpqn-enroll`, `augsh`, `augshelld`, `augsh-ops`), verified `-trimpath` |
-| **Windows PC (`x86_64`)** | `vpqn-v0.2.0-x86_64-pc-windows-msvc.zip` | Stripped `vpqn.exe`, `vpqn-admit.exe`, `vpqn-enroll.exe` (cross-built; see `INSTALL.md`; AugShell requires POSIX `O_NOFOLLOW`/process-group confinement) |
-| **macOS (Apple Silicon & Intel)** | `vpqn-v0.2.0-{aarch64,x86_64}-apple-darwin.tar.gz` + `augshell-v0.2.0-{aarch64,x86_64}-apple-darwin.tar.gz` | Stripped CLI/daemon targets (cross-built; see `INSTALL.md` quarantine note) |
+| **Linux (`x86_64`, `arm64`)** | `vpqn-v0.2.1-{x86_64,aarch64}-unknown-linux-gnu.tar.gz` + `augshell-v0.2.1-{x86_64,aarch64}-unknown-linux-gnu.tar.gz` | Static stripped binaries (`vpqn`, `vpqn-admit`, `vpqn-enroll`, `augsh`, `augshelld`, `augsh-ops`), verified `-trimpath` |
+| **Windows PC (`x86_64`)** | `vpqn-v0.2.1-x86_64-pc-windows-msvc.zip` | Stripped `vpqn.exe`, `vpqn-admit.exe`, `vpqn-enroll.exe` (cross-built; see `INSTALL.md`; AugShell requires POSIX `O_NOFOLLOW`/process-group confinement) |
+| **macOS (Apple Silicon & Intel)** | `vpqn-v0.2.1-{aarch64,x86_64}-apple-darwin.tar.gz` + `augshell-v0.2.1-{aarch64,x86_64}-apple-darwin.tar.gz` | Stripped CLI/daemon targets (cross-built; see `INSTALL.md` quarantine note) |
 | **Android (`arm64-v8a`, `x86_64`)** | Standalone client (`android/`) + `vpqn.aar` (`android/app/libs/vpqn.aar.gz`) | `gomobile` library (`arm64-v8a`, `x86_64`) + standalone native Android VPN app (`targetSdk 35`, zero WebView) |
 | **Stock Tailscale clients** | Standard Tailscale app / CLI | Joins any VPQN coordinator with `--login-server=https://coord.example.com` |
 

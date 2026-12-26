@@ -2,7 +2,7 @@
 
 Lightweight, pure-native open-source VPQN client for Android (`minSdk 26`, `targetSdk 35`) with post-quantum `X25519MLKEM768` WireGuard transport (`vpqn.aar`), OS split-route `VpnService` (`100.64.0.0/10`), configurable Split-DNS with public-DNS fallback, Wi-Fi/5G roam healing, and zero WebView bloat.
 
-Licensed under **GNU AGPL-3.0-or-later** or an optional **Commercial License** (see [LICENSING.md](LICENSING.md)).
+Licensed under **GNU AGPL-3.0-or-later** or an optional **Commercial License** (see [LICENSING.md](../LICENSING.md)).
 
 ## Features
 
@@ -14,12 +14,14 @@ Licensed under **GNU AGPL-3.0-or-later** or an optional **Commercial License** (
 
 ## Build & Verify Offline
 
+Run from the repository root with `JAVA_HOME` pointing to JDK 17 and `ANDROID_HOME` to the Android SDK with platform 35 and build-tools 35.0.1. The build verifies the pinned library before use.
+
 ```bash
 # Run pure-JVM unit tests (policy, roam, split-DNS, enrollment & input validation, status formatting)
-bash app/test.sh
+bash android/app/test.sh
 
 # Build offline unsigned + debug APKs and run aapt2 manifest checks
-bash app/build.sh
+bash android/app/build.sh
 ```
 
 The debug APK is for local testing only. The release workflow accepts desktop archives only. The client uses Android's underlying network DNS servers for bootstrap and keeps Cloudflare and Quad9 as fallbacks while socket protection is active.

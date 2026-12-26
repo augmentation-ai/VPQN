@@ -1,9 +1,9 @@
-# Installing VPQN & AugShell (`v0.2.0`)
+# Installing VPQN & AugShell (`v0.2.1`)
 
 This guide gives copy-pasteable download, SHA-256 verification, install, and first-run commands for **VPQN** (`vpqn`, `vpqn-admit`, `vpqn-enroll`), **AugShell** (`augsh`, `augshelld`, `augsh-ops`), and the **standalone Android client**. Replace `https://coord.example.com` with your own VPQN coordinator URL (see [SELFHOST.md](SELFHOST.md) if you have not set up a coordinator yet).
 
-All release archives are published at `https://github.com/augmentation-ai/VPQN/releases/tag/v0.2.0` with a combined
-`SHA256SUMS` file (tagged guide: `https://github.com/augmentation-ai/VPQN/blob/v0.2.0/INSTALL.md`).
+All release archives are published at `https://github.com/augmentation-ai/VPQN/releases/tag/v0.2.1` with a combined
+`SHA256SUMS` file (current guide: `https://github.com/augmentation-ai/VPQN/blob/main/INSTALL.md`).
 
 ---
 
@@ -12,24 +12,32 @@ All release archives are published at `https://github.com/augmentation-ai/VPQN/r
 1. Download the archive for your architecture (`x86_64-unknown-linux-gnu` or `aarch64-unknown-linux-gnu`) and `SHA256SUMS`, verify, and unpack:
 
 ```bash
-ARCH=$([ "$(uname -m)" = "aarch64" ] && echo "aarch64-unknown-linux-gnu" || echo "x86_64-unknown-linux-gnu")
-mkdir -p ~/vpqn-v0.2.0 && cd ~/vpqn-v0.2.0
-curl -fLO "https://github.com/augmentation-ai/VPQN/releases/download/v0.2.0/vpqn-v0.2.0-${ARCH}.tar.gz"
-curl -fLO "https://github.com/augmentation-ai/VPQN/releases/download/v0.2.0/augshell-v0.2.0-${ARCH}.tar.gz"
-curl -fLO https://github.com/augmentation-ai/VPQN/releases/download/v0.2.0/SHA256SUMS
-grep -F "v0.2.0-${ARCH}.tar.gz" SHA256SUMS | sha256sum -c -
-tar -xzf "vpqn-v0.2.0-${ARCH}.tar.gz"
-tar -xzf "augshell-v0.2.0-${ARCH}.tar.gz"
+set -euo pipefail
+case "$(uname -m)" in
+  aarch64) ARCH=aarch64-unknown-linux-gnu ;;
+  x86_64) ARCH=x86_64-unknown-linux-gnu ;;
+  *) exit 2 ;;
+esac
+mkdir -p ~/vpqn-v0.2.1 && cd ~/vpqn-v0.2.1
+curl -fLO "https://github.com/augmentation-ai/VPQN/releases/download/v0.2.1/vpqn-v0.2.1-${ARCH}.tar.gz"
+curl -fLO "https://github.com/augmentation-ai/VPQN/releases/download/v0.2.1/augshell-v0.2.1-${ARCH}.tar.gz"
+curl -fLO https://github.com/augmentation-ai/VPQN/releases/download/v0.2.1/SHA256SUMS
+echo "e15e663955bd6281198e7004d308672835ea81492b75c525f0b22b3f7950094b  SHA256SUMS" | sha256sum -c -
+for tool in vpqn augshell; do
+  grep -F "  $tool-v0.2.1-${ARCH}.tar.gz" SHA256SUMS | sha256sum -c -
+done
+tar -xzf "vpqn-v0.2.1-${ARCH}.tar.gz"
+tar -xzf "augshell-v0.2.1-${ARCH}.tar.gz"
 ```
 
-2. Install the CLIs for the commands below:
+2. Install the CLIs for the commands below. The bundled `augsh info` reports component version 0.2.0 in the v0.2.1 release.
 
 ```bash
 mkdir -p "$HOME/.local/bin"
 export PATH="$HOME/.local/bin:$PATH"
-install -m 0755 "vpqn-v0.2.0-${ARCH}/vpqn" ~/.local/bin/vpqn
-install -m 0755 "augshell-v0.2.0-${ARCH}/augsh" ~/.local/bin/augsh
-install -m 0755 "augshell-v0.2.0-${ARCH}/augshelld" ~/.local/bin/augshelld
+install -m 0755 "vpqn-v0.2.1-${ARCH}/vpqn" ~/.local/bin/vpqn
+install -m 0755 "augshell-v0.2.1-${ARCH}/augsh" ~/.local/bin/augsh
+install -m 0755 "augshell-v0.2.1-${ARCH}/augshelld" ~/.local/bin/augshelld
 vpqn --help
 augsh info
 ```
@@ -39,7 +47,7 @@ augsh info
 ```bash
 mkdir -p ~/.local/share/vpqn && chmod 700 ~/.local/share/vpqn
 # Place your single-use join key in join-key.txt (chmod 600)
-vpqn up --dir ~/.local/share/vpqn \
+"$HOME/.local/bin/vpqn" up --dir ~/.local/share/vpqn \
         --control https://coord.example.com \
         --authkey-file ./join-key.txt \
         --hostname linux-workstation \
@@ -49,9 +57,9 @@ vpqn up --dir ~/.local/share/vpqn \
 4. In a second terminal, check peers and diagnostics:
 
 ```bash
-vpqn devices --dir ~/.local/share/vpqn
-vpqn health  --dir ~/.local/share/vpqn
-vpqn doctor  --dir ~/.local/share/vpqn
+"$HOME/.local/bin/vpqn" devices --dir ~/.local/share/vpqn
+"$HOME/.local/bin/vpqn" health  --dir ~/.local/share/vpqn
+"$HOME/.local/bin/vpqn" doctor  --dir ~/.local/share/vpqn
 ```
 
 ---
@@ -61,12 +69,13 @@ vpqn doctor  --dir ~/.local/share/vpqn
 1. Download the `.zip` archive and `SHA256SUMS` in PowerShell:
 
 ```powershell
-$Dir = "$HOME\vpqn-v0.2.0"
+$ErrorActionPreference = 'Stop'
+$Dir = "$HOME\vpqn-v0.2.1"
 New-Item -ItemType Directory -Force -Path $Dir | Out-Null
 Set-Location $Dir
 
-$Base = "https://github.com/augmentation-ai/VPQN/releases/download/v0.2.0"
-Invoke-WebRequest "$Base/vpqn-v0.2.0-x86_64-pc-windows-msvc.zip" -OutFile "vpqn-v0.2.0-x86_64-pc-windows-msvc.zip"
+$Base = "https://github.com/augmentation-ai/VPQN/releases/download/v0.2.1"
+Invoke-WebRequest "$Base/vpqn-v0.2.1-x86_64-pc-windows-msvc.zip" -OutFile "vpqn-v0.2.1-x86_64-pc-windows-msvc.zip"
 Invoke-WebRequest "$Base/SHA256SUMS" -OutFile "SHA256SUMS"
 # Note: AugShell (`augsh` / `augshelld`) targets Linux & macOS (POSIX O_NOFOLLOW + process-group sandbox).
 ```
@@ -74,13 +83,14 @@ Invoke-WebRequest "$Base/SHA256SUMS" -OutFile "SHA256SUMS"
 2. Verify the SHA-256 hash against `SHA256SUMS` before extracting:
 
 ```powershell
-$Actual = (Get-FileHash ".\vpqn-v0.2.0-x86_64-pc-windows-msvc.zip" -Algorithm SHA256).Hash.ToLower()
-$Expected = (Select-String -Path ".\SHA256SUMS" -Pattern "vpqn-v0.2.0-x86_64-pc-windows-msvc.zip").Line.Split()[0].ToLower()
+if ((Get-FileHash .\SHA256SUMS -Algorithm SHA256).Hash -ne "e15e663955bd6281198e7004d308672835ea81492b75c525f0b22b3f7950094b") { throw "Checksum list changed" }
+$Actual = (Get-FileHash ".\vpqn-v0.2.1-x86_64-pc-windows-msvc.zip" -Algorithm SHA256).Hash.ToLower()
+$Expected = (Select-String -Path ".\SHA256SUMS" -Pattern "vpqn-v0.2.1-x86_64-pc-windows-msvc.zip").Line.Split()[0].ToLower()
 if ($Actual -ne $Expected) { throw "SHA-256 mismatch: got $Actual expected $Expected" }
 "SHA-256 OK: $Actual"
 
-Expand-Archive -Force ".\vpqn-v0.2.0-x86_64-pc-windows-msvc.zip" -DestinationPath "."
-Set-Location ".\vpqn-v0.2.0-x86_64-pc-windows-msvc"
+Expand-Archive -Force ".\vpqn-v0.2.1-x86_64-pc-windows-msvc.zip" -DestinationPath "."
+Set-Location ".\vpqn-v0.2.1-x86_64-pc-windows-msvc"
 .\vpqn.exe --help
 ```
 
@@ -112,27 +122,32 @@ In a second PowerShell window:
 1. Pick the archive for your Mac (`aarch64-apple-darwin` for M1/M2/M3/M4, or `x86_64-apple-darwin` for Intel):
 
 ```bash
-ARCH=$([ "$(uname -m)" = "arm64" ] && echo "aarch64-apple-darwin" || echo "x86_64-apple-darwin")
-TAR="vpqn-v0.2.0-${ARCH}.tar.gz"
-ASTAR="augshell-v0.2.0-${ARCH}.tar.gz"
-mkdir -p ~/vpqn-v0.2.0 && cd ~/vpqn-v0.2.0
-curl -fLO "https://github.com/augmentation-ai/VPQN/releases/download/v0.2.0/${TAR}"
-curl -fLO "https://github.com/augmentation-ai/VPQN/releases/download/v0.2.0/${ASTAR}"
-curl -fLO "https://github.com/augmentation-ai/VPQN/releases/download/v0.2.0/SHA256SUMS"
-grep -E "${TAR}|${ASTAR}" SHA256SUMS | shasum -a 256 -c -
+set -euo pipefail
+case "$(uname -m)" in
+  arm64) ARCH=aarch64-apple-darwin ;;
+  x86_64) ARCH=x86_64-apple-darwin ;;
+  *) exit 2 ;;
+esac
+TAR="vpqn-v0.2.1-${ARCH}.tar.gz"
+ASTAR="augshell-v0.2.1-${ARCH}.tar.gz"
+mkdir -p ~/vpqn-v0.2.1 && cd ~/vpqn-v0.2.1
+curl -fLO "https://github.com/augmentation-ai/VPQN/releases/download/v0.2.1/${TAR}"
+curl -fLO "https://github.com/augmentation-ai/VPQN/releases/download/v0.2.1/${ASTAR}"
+curl -fLO "https://github.com/augmentation-ai/VPQN/releases/download/v0.2.1/SHA256SUMS"
+echo "e15e663955bd6281198e7004d308672835ea81492b75c525f0b22b3f7950094b  SHA256SUMS" | shasum -a 256 -c -
+for file in "$TAR" "$ASTAR"; do
+  grep -F "  $file" SHA256SUMS | shasum -a 256 -c -
+done
 tar -xzf "${TAR}"
 tar -xzf "${ASTAR}"
-cd "vpqn-v0.2.0-${ARCH}"
+cd "vpqn-v0.2.1-${ARCH}"
 ```
 
-2. **macOS Gatekeeper quarantine note:** unsigned GitHub release binaries downloaded by a browser or `curl` may carry
-   `com.apple.quarantine`. After verifying the SHA-256 checksum above, clear the quarantine attribute before running:
+2. Keep Gatekeeper enabled. If macOS blocks a binary, stop and use a trusted source build instead.
 
 ```bash
-xattr -dr com.apple.quarantine ./vpqn ./vpqn-admit ./vpqn-enroll
-xattr -dr com.apple.quarantine "../augshell-v0.2.0-${ARCH}"/{augsh,augshelld,augsh-ops}
 ./vpqn --help
-"../augshell-v0.2.0-${ARCH}/augsh" info
+"../augshell-v0.2.1-${ARCH}/augsh" info
 ```
 
 3. Join your coordinator:
@@ -150,7 +165,7 @@ mkdir -p "$HOME/Library/Application Support/vpqn"
 
 ## Android (`vpqn.aar` & Standalone App)
 
-The [standalone Android app](android/README.md) uses the bundled `android/app/libs/vpqn.aar.gz` for both supported ABIs. Build the client from this checkout to include the updated Go core and VPN service bindings. The original v0.2.0 APKs predate this update.
+The [standalone Android app](android/README.md) uses the bundled `android/app/libs/vpqn.aar.gz` for both supported ABIs. Build the client from this checkout to include the updated Go core and VPN service bindings. This desktop release provides no APK.
 
 1. Extract and verify the bundled library (Android API 26+, Java package `vpqn.mobile`).
 
@@ -243,8 +258,10 @@ alternate server** during sign-in) -> enter `https://coord.example.com`.
 Requires **Go 1.27.5+** (VPQN `go/`) and **Go 1.27.5+** (AugShell `augshell/`):
 
 ```bash
+set -eu
 git clone https://github.com/augmentation-ai/VPQN.git
 cd VPQN/go
+mkdir -p ../dist
 go vet ./...
 go test ./... -count=1
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -buildid=" -o ../dist/vpqn ./cmd/vpqn
@@ -260,5 +277,6 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -buildid=" -o ../dist/ ./cmd/au
 To build the Android `.aar` from source (requires JDK 17 + Android SDK/NDK 28.1.13356709):
 
 ```bash
+cd ..  # from VPQN/augshell back to the repository root
 ANDROID_HOME=/path/to/android-sdk JAVA_HOME=/path/to/jdk17 ./android-aar.sh ./vpqn.aar
 ```

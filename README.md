@@ -1,23 +1,33 @@
 # VPQN: Virtual Post-Quantum Network
 
-[![GitHub stars](https://img.shields.io/github/stars/augmentation-ai/VPQN?style=social)](https://github.com/augmentation-ai/VPQN/stargazers)
+[![GitHub stars](https://img.shields.io/github/stars/augmentation-ai/VPQN?style=social)](https://github.com/augmentation-ai/VPQN)
 [![CI](https://github.com/augmentation-ai/VPQN/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/augmentation-ai/VPQN/actions/workflows/ci.yml)
 [![Release: v0.2.1](https://img.shields.io/badge/release-v0.2.1-2ea043.svg)](https://github.com/augmentation-ai/VPQN/releases/tag/v0.2.1)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 [![Go](https://img.shields.io/badge/go-1.27.5-00add8.svg)](https://github.com/augmentation-ai/VPQN/blob/v0.2.1/go/go.mod)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Android-1f6feb.svg)](https://github.com/augmentation-ai/VPQN/releases/tag/v0.2.1)
 
-**Run your own Tailscale-compatible post-quantum mesh with no middleman.** You operate the coordinator, the relays, the native Android VPN client, and the `augshell` post-quantum remote shell — with zero third-party relays.
+**Run your own Tailscale-compatible post-quantum mesh with no middleman.** You operate the coordinator, the relays, the native Android VPN client, and the `augshell` post-quantum remote shell - with zero third-party relays.
 
 VPQN adds hybrid post-quantum TLS between VPQN peers (`X25519MLKEM768`) plus standalone **AugShell** (`augsh` / `augshelld`) for passwordless ephemeral-cert remote execution & chunked resumable transfers. Stock Tailscale clients can join the same network over WireGuard. See [protocol details](DESIGN.md), [AugShell deployment](https://github.com/augmentation-ai/VPQN/blob/v0.2.1/docs/AUGSHELL.md), and [lab results](BUILD-LOG.md).
 
 **v0.2.1 is pre-audit open-source release candidate software.** See [SECURITY.md](SECURITY.md) before production deployment.
 
-> ⭐ **Building a self-hosted post-quantum mesh?** Please [**drop us a star on GitHub**](https://github.com/augmentation-ai/VPQN) — it helps other builders discover VPQN and AugShell.
+> Star **Building a self-hosted post-quantum mesh?** Please [**drop us a star on GitHub**](https://github.com/augmentation-ai/VPQN) - it helps other builders discover VPQN and AugShell.
 
-## 30-Second Quickstart (VPQN + AugShell)
+## Choose a component
+
+| Component | Purpose | First local check |
+| --- | --- | --- |
+| VPQN v0.2.1 | Connect devices over a self-hosted mesh. | `vpqn --help` |
+| AugShell v0.2.1 | Run approved remote commands and transfer files. | `augsh info` |
+
+The Waves 1-42 rollup uses Go 1.27.5. Both projects are pre-external-audit. Review [security boundaries](SECURITY.md) before connecting devices.
+
+## Try both clients on Linux
 
 ```bash
+set -eu
 # 1. Install VPQN CLI (Linux x86_64; see INSTALL.md for arm64, macOS, Windows & SHA256SUMS check)
 mkdir -p "$HOME/.vpqn" "$HOME/.local/bin" && cd "$HOME/.vpqn"
 base="https://github.com/augmentation-ai/VPQN/releases/download/v0.2.1"
@@ -34,6 +44,28 @@ tar -xzf "$as_pkg.tar.gz" && install -Dm755 "$as_pkg/augsh" "$HOME/.local/bin/au
 # 3. Verify locally without joining a network yet
 "$HOME/.local/bin/vpqn" --help && "$HOME/.local/bin/augsh" info
 ```
+
+## Where the mesh fits
+
+These are application demos from the wider Augmentation AI stack. They illustrate how devices could share work. Neither film is a protocol test.
+
+## Demo showcase
+
+[![Six models repair one Rust bug](https://i.ytimg.com/vi/JrXZK6kx014/hqdefault.jpg)](https://youtu.be/JrXZK6kx014)
+
+**[Six models repair one Rust bug](https://youtu.be/JrXZK6kx014)**  
+Augur, Neon, MiniMax, Z.ai, Astra and DeepSeek work through a packet rollover bug. Follow a changed rule into the fix, 12 passing tests and an independent check of 458,752 cases.
+
+[![One bakery, four assistants](https://i.ytimg.com/vi/M8pCfC6Hpy8/hqdefault.jpg)](https://youtu.be/M8pCfC6Hpy8)
+
+**[One bakery, four assistants](https://youtu.be/M8pCfC6Hpy8)**  
+Save a flower preference and a flour order, change both, then open a fresh chat. Watch it find white orchids and Valley Flour and decline to invent a phone number.
+
+[Original v0.1.0 Live Hub Demo](https://github.com/augmentation-ai/augmem/releases/download/v0.1.0/augmem-v0.1.0-live-hub-demo.mp4) | Three clients share a store and revisit a decision.
+
+The films replay isolated work in the Console. The bakery uses synthetic data and a relevance filter. Reminders, messages, sign-in and the device map are illustrations. The Rust repair is a learning candidate. The films do not measure network speed or train model weights.
+
+If this saves you setup time, [star VPQN on GitHub](https://github.com/augmentation-ai/VPQN) and share your use case.
 
 ## Linux quickstart
 
@@ -76,7 +108,7 @@ Recheck the downloaded archive and compare the installed executable with its con
 
 ### Join both clients
 
-On each client, set `CONTROL_URL` to your coordinator’s HTTPS URL and `NODE_NAME` to a distinct name such as `client-a` or `client-b`. Use a private `join-key.txt` file with mode `0600` for that device. See [client setup](INSTALL.md) for other platforms.
+On each client, set `CONTROL_URL` to your coordinator's HTTPS URL and `NODE_NAME` to a distinct name such as `client-a` or `client-b`. Use a private `join-key.txt` file with mode `0600` for that device. See [client setup](INSTALL.md) for other platforms.
 
 ```bash
 install -d -m 700 "$HOME/.local/share/vpqn" && "$HOME/.local/bin/vpqn" up --dir "$HOME/.local/share/vpqn" --control "${CONTROL_URL:?Set your coordinator URL}" --authkey-file ./join-key.txt --hostname "${NODE_NAME:?Set a unique client name}" --pq require
@@ -84,7 +116,7 @@ install -d -m 700 "$HOME/.local/share/vpqn" && "$HOME/.local/bin/vpqn" up --dir 
 
 ### Verify a hybrid handshake over a relay
 
-On client A, set `PEER` to client B’s mesh IPv4 address. Run the following in a second terminal. For a relay test, use a pair with a known relayed path as in the [two-region lab](https://github.com/augmentation-ai/VPQN/blob/v0.2.1/lab/e2e.sh).
+On client A, set `PEER` to client B's mesh IPv4 address. Run the following in a second terminal. For a relay test, use a pair with a known relayed path as in the [two-region lab](https://github.com/augmentation-ai/VPQN/blob/v0.2.1/lab/e2e.sh).
 
 ```bash
 "$HOME/.local/bin/vpqn" devices --dir "$HOME/.local/share/vpqn" --probe && "$HOME/.local/bin/vpqn" pqcheck --dir "$HOME/.local/share/vpqn" "${PEER:?Set PEER to your relayed peer address}:8443"
@@ -99,7 +131,7 @@ Confirm `"pq": true` and `X25519MLKEM768` in the handshake response. For the rel
 | **Post-quantum transport** | Hybrid `ML-KEM-768 + X25519` WireGuard on compatible clients and `X25519MLKEM768` post-quantum TLS (`--pq require`) |
 | **Relay admission** | Self-hosted `derper` + fail-closed `vpqn-admit` cache survives coordinator outages while refusing revoked keys |
 | **Zero third-party relays** | Configure Headscale with your own DERP map and no upstream relay URLs |
-| **Embeddable runtime** | User-space `tsnet` CLI (`vpqn`) + Android `vpqn.aar` & native VPN client (`android/`) — no root VPN driver required |
+| **Embeddable runtime** | User-space `tsnet` CLI (`vpqn`) + Android `vpqn.aar` & native VPN client (`android/`) - no root VPN driver required |
 | **Post-quantum remote execution (`augshell/`)** | Pure Go `1.27.5+` stdlib (`0` third-party deps): `X25519MLKEM768` mTLS, `AF_UNIX` `SO_PEERCRED` 10-min auto-rotating ephemeral certs, capability scopes + hardware biometric step-up, SHA-256 hash-chained audit log |
 | **Release gate** | `scripts/preship.sh --root` (`go vet`, full `go test`, standalone boundary, bound `.aar` parity) |
 
@@ -107,7 +139,7 @@ Confirm `"pq": true` and `X25519MLKEM768` in the handshake response. For the rel
 
 VPQN `v0.2.1` ships [AugShell](https://github.com/augmentation-ai/VPQN/blob/v0.2.1/augshell/README.md) (`augshell/`), a zero-dependency Go `1.27.5+` stdlib remote shell, chunked transfer, and Auto-ADB suite (`0.2.1`, replacing pre-release `0.5.0-alpha`) designed to run side-by-side with OpenSSH over VPQN peer identities (while keeping OpenSSH intact on port `22` as an independent break-glass path):
 
-- **Post-quantum `X25519MLKEM768` mTLS (`pkg/pq`, `pkg/proto`):** Mandatory TLS 1.3 (`crypto/tls` + FIPS 203 `crypto/mlkem`) bound to VPQN overlay peers (`100.64.0.0/10` or loopback self-test) with classical fallback disabled and non-SSH/ADB ports (`8443` instead of `22` or `5555`).
+- **Post-quantum `X25519MLKEM768` mTLS (`pkg/pq`, `pkg/proto`):** Mandatory TLS 1.3 (`crypto/tls` + FIPS 203 `crypto/mlkem`) bound to VPQN overlay peers (`shared address space under RFC 6598` or loopback self-test) with classical fallback disabled and non-SSH/ADB ports (`8443` instead of `22` or `5555`).
 - **`SO_PEERCRED`-verified ephemeral certs with 10-minute auto-rotation (`pkg/vault`, `pkg/cert`):** `augsh` and `augshelld` obtain short-lived X.509 leaf certificates from a local `0600` `AF_UNIX` vault broker verified on every connection with kernel `SO_PEERCRED` + socket ownership checks; `AutoRotator` refreshes certificates every 10 minutes with zero dropped connections.
 - **Least-privilege capabilities, biometric step-up & tamper-evident audit (`pkg/capability`, `pkg/biometric`, `pkg/audit`):** Read-only scopes (`exec.readonly`, `fs.read`, `svc.status`) rotate automatically while privileged mutations (`fs.put`, `deploy.bundle`, `adb.install`, `exec.privileged`) require a `<= 60s` replay-protected Ed25519 biometric/hardware assertion pinned to the exact command or BLAKE3-256 payload digest. Every allow/deny event appends to an immutable SHA-256 hash-chained JSONL log (`augsh audit-verify`).
 - **Dual-licensed, zero external dependencies:** Nested module [augshell/go.mod](https://github.com/augmentation-ai/VPQN/blob/v0.2.1/augshell/go.mod) depends solely on the Go `1.27.5+` standard library and ships under the same Dual License (`AGPL-3.0-or-later` + Commercial License; see [augshell/LICENSING.md](https://github.com/augmentation-ai/VPQN/blob/v0.2.1/augshell/LICENSING.md) and [LICENSING.md](LICENSING.md)).
@@ -123,7 +155,7 @@ See **[docs/AUGSHELL.md](https://github.com/augmentation-ai/VPQN/blob/v0.2.1/doc
   - Live WireGuard post-quantum verification badge (hybrid `ML-KEM-768 + X25519` on current clients).
   - Post-quantum TLS (`X25519MLKEM768`) between VPQN devices, with classical fallback disabled via `--pq require`.
 - **Stock Tailscale clients join out of the box.** Phones, TVs, and workstations already running the stock Tailscale
-  client can join your VPQN coordinator directly via `tailscale up --login-server=https://coord.example.com`.
+  client can join your VPQN coordinator directly via `tailscale up --login-server="$COORDINATOR_URL"`.
 - **Self-healing user-space client (`vpqn`).** Built on `tsnet` (no system VPN driver required): automatic recovery
   after Wi-Fi/cellular changes, sleep, or stuck paths; multi-region relay failover; cached-map reconnection during
   coordinator outages; devices/health API; plain-language `vpqn doctor`; tamper-evident event log; optional exit node
@@ -148,7 +180,7 @@ See **[docs/AUGSHELL.md](https://github.com/augmentation-ai/VPQN/blob/v0.2.1/doc
 | **Windows PC (`x86_64`)** | `vpqn-v0.2.1-x86_64-pc-windows-msvc.zip` | Stripped `vpqn.exe`, `vpqn-admit.exe`, `vpqn-enroll.exe` (cross-built; see `INSTALL.md`; AugShell requires POSIX `O_NOFOLLOW`/process-group confinement) |
 | **macOS (Apple Silicon & Intel)** | `vpqn-v0.2.1-{aarch64,x86_64}-apple-darwin.tar.gz` + `augshell-v0.2.1-{aarch64,x86_64}-apple-darwin.tar.gz` | Stripped CLI/daemon targets (cross-built; see `INSTALL.md` quarantine note) |
 | **Android (`arm64-v8a`, `x86_64`)** | Standalone client (`android/`) + `vpqn.aar` (`android/app/libs/vpqn.aar.gz`) | `gomobile` library (`arm64-v8a`, `x86_64`) + standalone native Android VPN app (`targetSdk 35`, zero WebView) |
-| **Stock Tailscale clients** | Standard Tailscale app / CLI | Joins any VPQN coordinator with `--login-server=https://coord.example.com` |
+| **Stock Tailscale clients** | Standard Tailscale app / CLI | Joins any VPQN coordinator with `--login-server="$COORDINATOR_URL"` |
 
 ## Build Into Your App
 

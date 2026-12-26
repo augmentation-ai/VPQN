@@ -32,6 +32,7 @@ set -eu
 mkdir -p "$HOME/.vpqn" "$HOME/.local/bin" && cd "$HOME/.vpqn"
 base="https://github.com/augmentation-ai/VPQN/releases/download/v0.2.1"
 curl -fsSLO "$base/SHA256SUMS"
+echo "e15e663955bd6281198e7004d308672835ea81492b75c525f0b22b3f7950094b  SHA256SUMS" | sha256sum -c -
 pkg="vpqn-v0.2.1-x86_64-unknown-linux-gnu" && curl -fsSLO "$base/$pkg.tar.gz"
 grep -F "  $pkg.tar.gz" SHA256SUMS | sha256sum -c -
 tar -xzf "$pkg.tar.gz" && install -Dm755 "$pkg/vpqn" "$HOME/.local/bin/vpqn"
@@ -87,7 +88,7 @@ apt-get update && apt-get install -y --no-install-recommends ca-certificates cur
 As your regular user, download the Linux archive from the [GitHub release](https://github.com/augmentation-ai/VPQN/releases/tag/v0.2.1), check the archive against [SHA256SUMS](https://github.com/augmentation-ai/VPQN/releases/download/v0.2.1/SHA256SUMS) and install the CLI.
 
 ```bash
-(mkdir -p "$HOME/.vpqn" && cd "$HOME/.vpqn" && base=https://github.com/augmentation-ai/VPQN/releases/download/v0.2.1 && pkg=vpqn-v0.2.1-x86_64-unknown-linux-gnu && curl -fsSLO "$base/$pkg.tar.gz" && curl -fsSLO "$base/SHA256SUMS" && grep -F "  $pkg.tar.gz" SHA256SUMS | sha256sum -c - && tar -xzf "$pkg.tar.gz" && install -Dm755 "$pkg/vpqn" "$HOME/.local/bin/vpqn")
+(mkdir -p "$HOME/.vpqn" && cd "$HOME/.vpqn" && base=https://github.com/augmentation-ai/VPQN/releases/download/v0.2.1 && pkg=vpqn-v0.2.1-x86_64-unknown-linux-gnu && curl -fsSLO "$base/$pkg.tar.gz" && curl -fsSLO "$base/SHA256SUMS" && echo "e15e663955bd6281198e7004d308672835ea81492b75c525f0b22b3f7950094b  SHA256SUMS" | sha256sum -c - && grep -F "  $pkg.tar.gz" SHA256SUMS | sha256sum -c - && tar -xzf "$pkg.tar.gz" && install -Dm755 "$pkg/vpqn" "$HOME/.local/bin/vpqn")
 ```
 
 ### Try it
@@ -195,8 +196,15 @@ The core has zero product coupling (`scripts/preship.sh` enforces the `standalon
 ## Tests & Pre-Ship Gate
 
 ```bash
-(cd go && go vet ./... && go test ./... -count=1)    # unit tests
+set -eu
+mkdir -p dist
+(cd go && go vet ./... && go test ./... -count=1 && go build -o ../dist/ ./cmd/vpqn ./cmd/vpqn-admit ./cmd/vpqn-enroll)    # unit tests
 (cd augshell && go vet ./... && go test -race -count=1 ./... && CGO_ENABLED=0 go build -o ../dist/ ./cmd/augsh ./cmd/augshelld ./cmd/augsh-ops)
+```
+
+Use Go 1.27.5 and a C compiler for the race tests. Run the separate network lab only on a disposable test host. Tear it down after each scenario.
+
+```bash
 lab/lab.sh up && lab/e2e.sh                        # rootless lab: coordinator, relay, 3 stock clients
 lab/e2e-step0.sh                                   # device link = network join (fresh lab)
 lab/e2e-step1.sh                                   # relay admission cache through coordinator outage

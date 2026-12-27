@@ -1,13 +1,11 @@
 # VPQN: Virtual Post-Quantum Network
 
-[![GitHub stars](https://img.shields.io/github/stars/augmentation-ai/VPQN?style=social)](https://github.com/augmentation-ai/VPQN)
-[![CI](https://github.com/augmentation-ai/VPQN/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/augmentation-ai/VPQN/actions/workflows/ci.yml)
-[![Release: v0.2.1](https://img.shields.io/badge/release-v0.2.1-2ea043.svg)](https://github.com/augmentation-ai/VPQN/releases/tag/v0.2.1)
-[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
-[![Go](https://img.shields.io/badge/go-1.27.5-00add8.svg)](https://github.com/augmentation-ai/VPQN/blob/v0.2.1/go/go.mod)
-[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Android-1f6feb.svg)](https://github.com/augmentation-ai/VPQN/releases/tag/v0.2.1)
+[![VPQN v0.2.1](https://img.shields.io/badge/VPQN-v0.2.1-1967ac.svg)](https://github.com/augmentation-ai/VPQN/releases/tag/v0.2.1)
+[![Verification Briefs](https://img.shields.io/badge/Verification-Briefs-1967ac.svg)](https://augmentationai.com/security/#verification)
 
-**Run your own Tailscale-compatible post-quantum mesh with no middleman.** You operate the coordinator, the relays, the native Android VPN client, and the `augshell` post-quantum remote shell - with zero third-party relays.
+[Linux quickstart](#linux-quickstart) | [Read the pre-audit limitations](SECURITY.md)
+
+**Connect the devices you manage.** Run the coordinator and relays yourself, join from the Android client and use AugShell for remote commands or file transfers.
 
 VPQN adds hybrid post-quantum TLS between VPQN peers (`X25519MLKEM768`) plus standalone **AugShell** (`augsh` / `augshelld`) for passwordless ephemeral-cert remote execution & chunked resumable transfers. Stock Tailscale clients can join the same network over WireGuard. See [protocol details](DESIGN.md), [AugShell deployment](https://github.com/augmentation-ai/VPQN/blob/v0.2.1/docs/AUGSHELL.md), and [lab results](BUILD-LOG.md).
 
@@ -230,3 +228,9 @@ BSD-3-Clause and are installed separately. Contributions are welcome under the C
 ## Support the project
 
 If VPQN or AugShell is useful in your stack, please [**drop us a star on GitHub**](https://github.com/augmentation-ai/VPQN).
+
+## Community and related projects
+
+[Website](https://augmentationai.com/) | [Docs](https://augmentationai.com/docs/) | [Changelog](https://augmentationai.com/changelog/) | [X @Augmemory](https://x.com/Augmemory) | [YouTube @AugTeam-v5z](https://www.youtube.com/@AugTeam-v5z)
+
+[augmem](https://github.com/augmentation-ai/augmem) | [Augur](https://github.com/augmentation-ai/Augur) | [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.augmentation-ai%2Faugmem/versions/latest) | [GitHub MCP](https://github.com/mcp) | [PyPI client](https://pypi.org/project/augmem/) | [CI](https://github.com/augmentation-ai/VPQN/actions/workflows/ci.yml) | [License](LICENSE)

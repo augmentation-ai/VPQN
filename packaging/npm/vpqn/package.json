@@ -1,0 +1,19 @@
+{
+  "name": "vpqn",
+  "version": "0.2.1",
+  "description": "VPQN and AugShell: pre-external-audit. Requires Python 3.9+.",
+  "license": "AGPL-3.0-or-later",
+  "repository": "github:augmentation-ai/VPQN",
+  "bin": {
+    "vpqn": "bin/vpqn.js",
+    "augshell": "bin/augshell.js"
+  },
+  "files": [
+    "bin",
+    "launcher.py",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  }
+}

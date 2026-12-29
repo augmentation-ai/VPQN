@@ -1,5 +1,54 @@
 # Installing VPQN & AugShell (`v0.2.1`)
 
+## VPQN and AugShell installer preview
+
+**AGPL-3.0-or-later, pre-external-audit**.
+The v0.2.1 native archives are released. AugShell uses its own archive on Linux and macOS. The new name augshell invokes the augsh client. Windows supports only vpqn.
+PyPI, npm and Homebrew instructions below are for review until published.
+Use only verified project packages. The launchers require Python 3.9+
+with no third-party runtime dependencies. npm also requires Node 18+.
+
+From a reviewed checkout containing these installers, install once into
+a fresh user directory, without administrator privileges.
+
+```bash
+PREFIX="$HOME/.local/vpqn-0.2.1/bin" bash scripts/install.sh
+export PATH="$HOME/.local/vpqn-0.2.1/bin:$PATH"
+vpqn --help
+augshell version
+```
+
+Windows x64 requires the Python launcher. Run in PowerShell.
+
+```powershell
+.\scripts\install.ps1
+& "$env:LOCALAPPDATA\vpqn\bin\vpqn.exe" --help
+```
+
+Offline, put SHA256SUMS and the matching archives from a trusted source
+together. Use `bash scripts/install.sh --local-dir ./downloads` or
+`.\scripts\install.ps1 -LocalDir .\downloads`. The online path uses
+HTTPS and pins the upstream checksum list. Local mode verifies a supplied list and trusts
+its origin. An archive and its checksums from the same untrusted party
+cannot establish authenticity. Mismatch, duplicate entries or unsafe
+members abort the install. Existing binaries are preserved. Remove only
+the dedicated installation directory to uninstall.
+
+For package review in a new virtual environment, build from this checkout.
+
+```bash
+python -m pip install ./python
+vpqn --wrapper-version
+vpqn --local-dir ./downloads --help
+node packaging/npm/vpqn/bin/vpqn.js --wrapper-version
+```
+
+Future distribution names are `vpqn==0.2.1`, npm `vpqn@0.2.1`,
+and `packaging/homebrew/vpqn.rb` for a reviewed tap. The formula requires
+the matching PyPI source archive. Wrappers fetch and check the archive
+each time, except for `--wrapper-version` or offline use.
+
+
 This guide gives copy-pasteable download, SHA-256 verification, install, and first-run commands for **VPQN** (`vpqn`, `vpqn-admit`, `vpqn-enroll`), **AugShell** (`augsh`, `augshelld`, `augsh-ops`), and the **standalone Android client**. Replace `https://coord.example.com` with your own VPQN coordinator URL (see [SELFHOST.md](SELFHOST.md) if you have not set up a coordinator yet).
 
 All release archives are published at `https://github.com/augmentation-ai/VPQN/releases/tag/v0.2.1` with a combined

@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vpqn"
+version = "0.2.1"
+authors = [{name = "Augmentation AI"}]
+readme = "README.md"
+description = "VPQN and AugShell: pre-external-audit. Verified native CLI launcher."
+requires-python = ">=3.9"
+license = "AGPL-3.0-or-later"
+dependencies = []
+
+[project.urls]
+Source = "https://github.com/augmentation-ai/VPQN"
+
+[project.scripts]
+vpqn = "vpqn.cli:main"
+augshell = "vpqn.cli:augshell"
+
+[tool.setuptools.packages.find]
+where = ["src"]
